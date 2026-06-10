@@ -2,35 +2,12 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { Sparkles, LayoutDashboard } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Sparkles } from "lucide-react";
 import CategoryManager from "@/components/atlas/CategoryManager";
-
-const WIDGETS = [
-  { k: "net_worth", l: "Net Worth & history" },
-  { k: "allocation", l: "Assets allocation pie" },
-  { k: "monthly_spending", l: "Monthly spending" },
-  { k: "runway", l: "Cash runway" },
-  { k: "upcoming_bills", l: "Upcoming bills" },
-  { k: "spending_by_category", l: "Spending by category" },
-];
 
 export default function Settings() {
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
-  const [prefs, setPrefs] = useState(null);
-
-  useEffect(() => { api.get("/preferences").then((r) => setPrefs(r.data)); }, []);
-
-  const toggleWidget = async (k) => {
-    if (!prefs) return;
-    const has = prefs.dashboard_widgets.includes(k);
-    const next = has ? prefs.dashboard_widgets.filter((x) => x !== k) : [...prefs.dashboard_widgets, k];
-    setPrefs({ ...prefs, dashboard_widgets: next });
-    try {
-      await api.put("/preferences", { dashboard_widgets: next });
-    } catch { toast.error("Could not save"); }
-  };
 
   const reseed = async () => {
     try {
@@ -77,33 +54,7 @@ export default function Settings() {
             </button>
           ))}
         </div>
-      </div>
-
-      <div className="glass rounded-3xl p-6">
-        <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground flex items-center gap-2">
-          <LayoutDashboard size={12} /> Dashboard widgets
-        </div>
-        <p className="text-sm text-muted-foreground mt-1">Choose which cards appear on your dashboard.</p>
-        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-2">
-          {WIDGETS.map((w) => {
-            const on = prefs?.dashboard_widgets?.includes(w.k);
-            return (
-              <button
-                key={w.k}
-                onClick={() => toggleWidget(w.k)}
-                data-testid={`widget-toggle-${w.k}`}
-                className={`text-sm px-4 py-3 rounded-xl border text-left transition ${
-                  on ? "border-foreground bg-foreground/5" : "border-border hover:bg-foreground/5"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span>{w.l}</span>
-                  <span className={`w-2.5 h-2.5 rounded-full ${on ? "bg-[#30D158]" : "bg-foreground/20"}`} />
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        <div className="text-xs text-muted-foreground mt-3">Tip: customize dashboard widgets directly from the Dashboard with the "Customize" button.</div>
       </div>
 
       <div className="glass rounded-3xl p-6">

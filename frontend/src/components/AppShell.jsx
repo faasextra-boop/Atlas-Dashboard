@@ -2,21 +2,16 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import {
-  LayoutDashboard, Wallet, ArrowLeftRight, Target, Repeat,
-  TrendingUp, PiggyBank, Plane, MessageCircle, Settings as SettingsIcon,
-  Moon, Sun, LogOut, BarChart3, Menu, X
+  LayoutDashboard, Wallet, Target, TrendingUp, Plane, MessageCircle,
+  Settings as SettingsIcon, Moon, Sun, LogOut, Menu, X
 } from "lucide-react";
 import { useState } from "react";
 
 const NAV = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/accounts", label: "Accounts", icon: Wallet },
-  { to: "/transactions", label: "Transactions", icon: ArrowLeftRight },
-  { to: "/budgets", label: "Budgets", icon: Target },
-  { to: "/recurring", label: "Recurring", icon: Repeat },
-  { to: "/investments", label: "Investments", icon: TrendingUp },
-  { to: "/cash-flow", label: "Cash Flow", icon: BarChart3 },
-  { to: "/goals", label: "Goals", icon: PiggyBank },
+  { to: "/money", label: "Money", icon: Wallet },
+  { to: "/planning", label: "Planning", icon: Target },
+  { to: "/wealth", label: "Wealth", icon: TrendingUp },
   { to: "/travel", label: "Travel", icon: Plane },
   { to: "/assistant", label: "AI Assistant", icon: MessageCircle },
   { to: "/settings", label: "Settings", icon: SettingsIcon },

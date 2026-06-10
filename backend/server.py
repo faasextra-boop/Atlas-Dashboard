@@ -11,10 +11,11 @@ import secrets
 import httpx
 import bcrypt
 import jwt
+import requests
 from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional, Literal
 
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, Query, UploadFile, File, Header
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
@@ -74,6 +75,7 @@ class TransactionIn(BaseModel):
     amount: float  # positive=income, negative=expense
     notes: Optional[str] = ""
     trip_id: Optional[str] = None
+    receipt_path: Optional[str] = None
 
 
 class CategoryIn(BaseModel):
@@ -1149,6 +1151,144 @@ async def seed_demo(user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+# ---------- Object Storage (Receipts) ----------
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+APP_NAME = "atlas-finance"
+_storage_key: Optional[str] = None
+
+
+def init_storage() -> Optional[str]:
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    if not EMERGENT_LLM_KEY:
+        return None
+    try:
+        r = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+        r.raise_for_status()
+        _storage_key = r.json()["storage_key"]
+        log.info("Object storage initialized")
+        return _storage_key
+    except Exception as e:
+        log.error(f"Storage init failed: {e}")
+        return None
+
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    if not key:
+        raise HTTPException(503, "Storage unavailable")
+    r = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def get_object(path: str):
+    key = init_storage()
+    if not key:
+        raise HTTPException(503, "Storage unavailable")
+    r = requests.get(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key}, timeout=60,
+    )
+    r.raise_for_status()
+    return r.content, r.headers.get("Content-Type", "application/octet-stream")
+
+
+MIME = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+    "gif": "image/gif", "webp": "image/webp", "heic": "image/heic", "pdf": "application/pdf",
+}
+
+
+@api.post("/transactions/{tx_id}/receipt")
+async def attach_receipt(
+    tx_id: str,
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    tx = await db.transactions.find_one({"id": tx_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not tx:
+        raise HTTPException(404, "Transaction not found")
+    ext = (file.filename or "bin").rsplit(".", 1)[-1].lower()
+    if ext not in MIME:
+        raise HTTPException(400, f"Unsupported file type .{ext}")
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, "File too large (max 10MB)")
+    path = f"{APP_NAME}/receipts/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
+    ct = file.content_type or MIME[ext]
+    result = put_object(path, content, ct)
+
+    await db.files.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "storage_path": result["path"],
+        "original_filename": file.filename,
+        "content_type": ct,
+        "size": result.get("size", len(content)),
+        "tx_id": tx_id,
+        "is_deleted": False,
+        "created_at": now_iso(),
+    })
+    await db.transactions.update_one(
+        {"id": tx_id, "user_id": user["user_id"]},
+        {"$set": {"receipt_path": result["path"]}},
+    )
+    return {"receipt_path": result["path"]}
+
+
+@api.delete("/transactions/{tx_id}/receipt")
+async def delete_receipt(tx_id: str, user: dict = Depends(get_current_user)):
+    tx = await db.transactions.find_one({"id": tx_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not tx:
+        raise HTTPException(404, "Not found")
+    if tx.get("receipt_path"):
+        await db.files.update_many(
+            {"storage_path": tx["receipt_path"], "user_id": user["user_id"]},
+            {"$set": {"is_deleted": True}},
+        )
+    await db.transactions.update_one(
+        {"id": tx_id, "user_id": user["user_id"]},
+        {"$set": {"receipt_path": None}},
+    )
+    return {"ok": True}
+
+
+@api.get("/files/{path:path}")
+async def serve_file(
+    path: str,
+    request: Request,
+    auth: Optional[str] = Query(None),
+):
+    # Auth via cookie (preferred) or ?auth=<token>
+    user = None
+    try:
+        user = await get_current_user(request)
+    except HTTPException:
+        if auth:
+            try:
+                payload = jwt.decode(auth, JWT_SECRET, algorithms=[JWT_ALGO])
+                user = await db.users.find_one({"user_id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+            except Exception:
+                pass
+    if not user:
+        raise HTTPException(401, "Not authenticated")
+
+    record = await db.files.find_one(
+        {"storage_path": path, "user_id": user["user_id"], "is_deleted": False},
+        {"_id": 0},
+    )
+    if not record:
+        raise HTTPException(404, "File not found")
+    data, ct = get_object(path)
+    return Response(content=data, media_type=record.get("content_type") or ct)
+
+
 # ---------- Health ----------
 @api.get("/")
 async def health():
@@ -1163,6 +1303,7 @@ async def startup():
     await db.transactions.create_index([("user_id", 1), ("date", -1)])
     await db.budgets.create_index([("user_id", 1), ("month", 1), ("category", 1)], unique=True)
     await db.user_sessions.create_index("session_token", unique=True)
+    init_storage()
     log.info("Atlas Finance backend started")
 
 

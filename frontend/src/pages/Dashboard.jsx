@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatEUR, formatEURShort, formatPct } from "@/lib/format";
 import {
-  TrendingUp, TrendingDown, Wallet, Sparkles, Calendar,
+  TrendingUp, TrendingDown, Sparkles, Calendar, Settings2, X, Plus, Check,
 } from "lucide-react";
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip,
@@ -13,12 +13,22 @@ import { toast } from "sonner";
 
 const COLORS = ["#0A84FF", "#30D158", "#BF5AF2", "#FF9F0A", "#FF453A"];
 
+const ALL_WIDGETS = [
+  { k: "net_worth", l: "Net Worth & history" },
+  { k: "allocation", l: "Assets allocation" },
+  { k: "monthly_spending", l: "Monthly spending" },
+  { k: "runway", l: "Cash runway" },
+  { k: "upcoming_bills", l: "Upcoming bills" },
+  { k: "spending_by_category", l: "Spending by category" },
+];
+
 export default function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [history, setHistory] = useState([]);
   const [bycat, setBycat] = useState([]);
   const [prefs, setPrefs] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [editMode, setEditMode] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -72,8 +82,51 @@ export default function Dashboard() {
   const widgets = prefs?.dashboard_widgets || ["net_worth", "allocation", "monthly_spending", "runway", "upcoming_bills", "spending_by_category"];
   const show = (k) => widgets.includes(k);
 
+  const toggleWidget = async (k) => {
+    const has = widgets.includes(k);
+    const next = has ? widgets.filter((x) => x !== k) : [...widgets, k];
+    setPrefs((p) => ({ ...(p || {}), dashboard_widgets: next }));
+    try { await api.put("/preferences", { dashboard_widgets: next }); }
+    catch { toast.error("Could not save"); }
+  };
+
+  const hiddenWidgets = ALL_WIDGETS.filter((w) => !widgets.includes(w.k));
+
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-bold">Dashboard</h1>
+          <p className="text-sm text-muted-foreground">Your money at a glance.</p>
+        </div>
+        <button
+          onClick={() => setEditMode((v) => !v)}
+          data-testid="customize-dashboard-btn"
+          className={`px-4 py-2.5 rounded-full text-sm font-medium flex items-center gap-2 transition ${
+            editMode ? "bg-foreground text-background" : "border border-border hover:bg-foreground/5"
+          }`}
+        >
+          {editMode ? <><Check size={15} /> Done</> : <><Settings2 size={15} /> Customize</>}
+        </button>
+      </div>
+
+      {editMode && hiddenWidgets.length > 0 && (
+        <div className="glass rounded-3xl p-5">
+          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground mb-3">Hidden widgets — tap to restore</div>
+          <div className="flex gap-2 flex-wrap">
+            {hiddenWidgets.map((w) => (
+              <button
+                key={w.k} onClick={() => toggleWidget(w.k)}
+                data-testid={`restore-widget-${w.k}`}
+                className="px-3 py-2 rounded-full border border-dashed border-border text-sm flex items-center gap-2 hover:bg-foreground/5"
+              >
+                <Plus size={13} /> {w.l}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {noData && (
         <div className="glass rounded-3xl p-6 flex items-center justify-between gap-4 flex-wrap">
           <div>
@@ -144,7 +197,8 @@ export default function Dashboard() {
 
         {/* Allocation */}
         {show("allocation") && (
-        <div className="glass rounded-3xl p-7">
+        <div className="glass rounded-3xl p-7 relative">
+          {editMode && <WidgetX k="allocation" toggle={toggleWidget} />}
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Assets Breakdown</div>
           {allocation.length === 0 ? (
             <div className="text-sm text-muted-foreground mt-4">Add accounts to see allocation.</div>
@@ -168,7 +222,8 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Monthly Spending */}
         {show("monthly_spending") && (
-        <div className="glass rounded-3xl p-6">
+        <div className="glass rounded-3xl p-6 relative">
+          {editMode && <WidgetX k="monthly_spending" toggle={toggleWidget} />}
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">This Month</div>
           <div data-testid="monthly-spent-value" className="font-display text-3xl font-bold tabular mt-2">
             {formatEUR(summary.monthly_spent)}
@@ -193,7 +248,8 @@ export default function Dashboard() {
 
         {/* Cash Runway */}
         {show("runway") && (
-        <div className="glass rounded-3xl p-6">
+        <div className="glass rounded-3xl p-6 relative">
+          {editMode && <WidgetX k="runway" toggle={toggleWidget} />}
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Cash Runway</div>
           <div data-testid="runway-value" className="font-display text-3xl font-bold tabular mt-2">
             {summary.runway_months.toFixed(1)} <span className="text-base text-muted-foreground font-medium">months</span>
@@ -238,7 +294,8 @@ export default function Dashboard() {
 
       {/* Spend by category */}
       {show("spending_by_category") && bycat.length > 0 && (
-        <div className="glass rounded-3xl p-6">
+        <div className="glass rounded-3xl p-6 relative">
+          {editMode && <WidgetX k="spending_by_category" toggle={toggleWidget} />}
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Spending by category</div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-4">
             {bycat.slice(0, 8).map((c, i) => (
@@ -252,5 +309,18 @@ export default function Dashboard() {
         </div>
       )}
     </div>
+  );
+}
+
+function WidgetX({ k, toggle }) {
+  return (
+    <button
+      onClick={() => toggle(k)}
+      data-testid={`hide-widget-${k}`}
+      className="absolute -top-2 -right-2 z-10 w-7 h-7 rounded-full bg-[#FF453A] text-white flex items-center justify-center shadow-lg hover:scale-110 transition"
+      title="Hide widget"
+    >
+      <X size={14} />
+    </button>
   );
 }

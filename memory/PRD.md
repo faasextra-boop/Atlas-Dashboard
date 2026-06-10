@@ -21,7 +21,10 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - Demo seed (Dutch student persona)
 - Light + dark themes with glass morphism
 
-### v1.1 (auto + customization)
+### v1.2 (consolidation + receipts + inline customization — 2026-02-10)
+- **Receipt photos** — attach JPEG/PNG/PDF to any transaction (paperclip icon → upload → view modal with delete). Stored via Emergent Object Storage.
+- **Page consolidation** — 11 nav items → 7. `Money` (accounts + transactions), `Planning` (budgets + recurring + goals tabs), `Wealth` (investments + cash flow tabs), Dashboard, Travel, Assistant, Settings.
+- **Inline dashboard customization** — "Customize" button on Dashboard reveals X on each widget + "Hidden widgets" restore tray. Removed from Settings.
 - **Smart CSV import** — auto-detects ABN AMRO / ING / Rabobank / Generic formats; drag-and-drop UI; parses NL number formats (`1.234,56`)
 - **AI auto-categorization** — Claude bulk-categorizes uncategorized transactions
 - **Custom categories** — full CRUD with colors and icons

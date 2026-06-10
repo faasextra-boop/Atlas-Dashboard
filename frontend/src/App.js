@@ -9,15 +9,11 @@ import AppShell from "@/components/AppShell";
 import Landing from "@/pages/Landing";
 import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
-import Accounts from "@/pages/Accounts";
-import Transactions from "@/pages/Transactions";
-import Budgets from "@/pages/Budgets";
-import Recurring from "@/pages/Recurring";
-import Investments from "@/pages/Investments";
-import Goals from "@/pages/Goals";
+import Money from "@/pages/Money";
+import Planning from "@/pages/Planning";
+import Wealth from "@/pages/Wealth";
 import Travel from "@/pages/Travel";
 import Assistant from "@/pages/Assistant";
-import CashFlow from "@/pages/CashFlow";
 import Settings from "@/pages/Settings";
 
 // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
@@ -72,13 +68,9 @@ function AppRouter() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
       <Route path="/dashboard" element={<Protected><AppShell><Dashboard /></AppShell></Protected>} />
-      <Route path="/accounts" element={<Protected><AppShell><Accounts /></AppShell></Protected>} />
-      <Route path="/transactions" element={<Protected><AppShell><Transactions /></AppShell></Protected>} />
-      <Route path="/budgets" element={<Protected><AppShell><Budgets /></AppShell></Protected>} />
-      <Route path="/recurring" element={<Protected><AppShell><Recurring /></AppShell></Protected>} />
-      <Route path="/investments" element={<Protected><AppShell><Investments /></AppShell></Protected>} />
-      <Route path="/cash-flow" element={<Protected><AppShell><CashFlow /></AppShell></Protected>} />
-      <Route path="/goals" element={<Protected><AppShell><Goals /></AppShell></Protected>} />
+      <Route path="/money" element={<Protected><AppShell><Money /></AppShell></Protected>} />
+      <Route path="/planning" element={<Protected><AppShell><Planning /></AppShell></Protected>} />
+      <Route path="/wealth" element={<Protected><AppShell><Wealth /></AppShell></Protected>} />
       <Route path="/travel" element={<Protected><AppShell><Travel /></AppShell></Protected>} />
       <Route path="/assistant" element={<Protected><AppShell><Assistant /></AppShell></Protected>} />
       <Route path="/settings" element={<Protected><AppShell><Settings /></AppShell></Protected>} />
