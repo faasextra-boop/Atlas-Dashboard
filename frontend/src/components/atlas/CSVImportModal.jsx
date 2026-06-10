@@ -52,7 +52,7 @@ export default function CSVImportModal({ open, onClose, accounts, onDone }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={onClose}>
       <form onSubmit={submit} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-lg space-y-4">
         <div className="flex items-start justify-between">
           <div>
@@ -62,11 +62,14 @@ export default function CSVImportModal({ open, onClose, accounts, onDone }) {
           <button type="button" onClick={onClose} className="p-1.5 hover:bg-foreground/5 rounded-lg"><X size={16} /></button>
         </div>
 
-        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} required
-          className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
-          <option value="">Select account…</option>
-          {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
+        <div>
+          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground mb-1.5 font-semibold">Target account</div>
+          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} required
+            className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
+            <option value="">Choose an account…</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
 
         <div
           onDragOver={(e) => e.preventDefault()} onDrop={onDrop}

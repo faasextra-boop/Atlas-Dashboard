@@ -105,21 +105,29 @@ export default function Goals() {
       )}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
-          <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md space-y-3">
+        <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+          <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md space-y-4">
             <h2 className="font-display text-2xl font-bold">New goal</h2>
-            <input placeholder="Goal name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
-              data-testid="goal-name-input"
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-            <input type="number" step="0.01" placeholder="Target amount"
-              value={form.target_amount} onChange={(e) => setForm({ ...form, target_amount: e.target.value })}
-              data-testid="goal-target-input"
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-            <input type="number" step="0.01" placeholder="Already saved"
-              value={form.current_amount} onChange={(e) => setForm({ ...form, current_amount: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
-            <input type="date" placeholder="Target date" value={form.target_date} onChange={(e) => setForm({ ...form, target_date: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            <Field label="Goal name">
+              <input placeholder="e.g. Emergency Fund" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+                data-testid="goal-name-input"
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
+            <Field label="Target amount (€)">
+              <input type="number" step="0.01" placeholder="e.g. 5000"
+                value={form.target_amount} onChange={(e) => setForm({ ...form, target_amount: e.target.value })}
+                data-testid="goal-target-input"
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
+            <Field label="Already saved (€)">
+              <input type="number" step="0.01" placeholder="0"
+                value={form.current_amount} onChange={(e) => setForm({ ...form, current_amount: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            </Field>
+            <Field label="Target date (optional)">
+              <input type="date" value={form.target_date} onChange={(e) => setForm({ ...form, target_date: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            </Field>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setOpen(false)} className="px-4 py-2.5 rounded-full hover:bg-foreground/5">Cancel</button>
               <button data-testid="save-goal-btn" type="submit" className="px-5 py-2.5 rounded-full bg-foreground text-background font-medium">Create</button>
@@ -127,6 +135,15 @@ export default function Goals() {
           </form>
         </div>
       )}
+    </div>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground mb-1.5 font-semibold">{label}</div>
+      {children}
     </div>
   );
 }

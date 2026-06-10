@@ -314,7 +314,7 @@ export default function Investments() {
       </div>
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setOpen(false)}>
           <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-lg space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-bold">{edit ? "Edit holding" : "Add holding"}</h2>
@@ -421,7 +421,7 @@ function HoldingDetail({ holding, onClose, onEdit }) {
   const value = endPrice * (holding.quantity || 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-foreground/10 backdrop-blur-lg flex items-center justify-center p-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>

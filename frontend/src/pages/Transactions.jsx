@@ -161,7 +161,7 @@ export default function Transactions() {
       )}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setOpen(false)}>
           <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md space-y-3">
             <h2 className="font-display text-2xl font-bold">New transaction</h2>
             <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}

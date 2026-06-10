@@ -110,7 +110,7 @@ export default function Accounts() {
       )}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setOpen(false)}>
           <form
             onSubmit={save}
             onClick={(e) => e.stopPropagation()}

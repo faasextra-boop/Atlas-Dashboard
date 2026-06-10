@@ -84,22 +84,30 @@ export default function Travel() {
       )}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
-          <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md space-y-3">
+        <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+          <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md space-y-4">
             <h2 className="font-display text-2xl font-bold">New trip</h2>
-            <input placeholder="Destination" value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })}
-              data-testid="trip-destination-input"
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            <Field label="Destination">
+              <input placeholder="e.g. Lisbon, Portugal" value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })}
+                data-testid="trip-destination-input"
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
             <div className="grid grid-cols-2 gap-2">
-              <input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })}
-                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-              <input type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })}
-                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+              <Field label="Start date">
+                <input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+              </Field>
+              <Field label="End date">
+                <input type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+              </Field>
             </div>
-            <input type="number" step="0.01" placeholder="Budget (€)"
-              value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })}
-              data-testid="trip-budget-input"
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            <Field label="Budget (€)">
+              <input type="number" step="0.01" placeholder="e.g. 1200"
+                value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })}
+                data-testid="trip-budget-input"
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setOpen(false)} className="px-4 py-2.5 rounded-full hover:bg-foreground/5">Cancel</button>
               <button data-testid="save-trip-btn" type="submit" className="px-5 py-2.5 rounded-full bg-foreground text-background font-medium">Create</button>
@@ -107,6 +115,15 @@ export default function Travel() {
           </form>
         </div>
       )}
+    </div>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground mb-1.5 font-semibold">{label}</div>
+      {children}
     </div>
   );
 }

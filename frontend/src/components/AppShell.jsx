@@ -88,7 +88,7 @@ export default function AppShell({ children }) {
 
       {/* Mobile sheet */}
       {open && (
-        <div className="lg:hidden fixed inset-0 z-50 bg-black/40" onClick={() => setOpen(false)}>
+        <div className="lg:hidden fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md" onClick={() => setOpen(false)}>
           <aside className="absolute left-0 top-0 bottom-0 w-72 glass py-6 flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="px-6 mb-6 flex items-center justify-between">
               <span className="font-display font-bold text-lg">Atlas Finance</span>

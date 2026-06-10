@@ -277,20 +277,28 @@ export default function Money() {
         <Modal onClose={() => setAccOpen(false)}>
           <form onSubmit={saveAccount} className="space-y-4">
             <h2 className="font-display text-2xl font-bold">New account</h2>
-            <input data-testid="account-name-input" required placeholder="Account name"
-              value={accForm.name} onChange={(e) => setAccForm({ ...accForm, name: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
-            <input placeholder="Institution"
-              value={accForm.institution} onChange={(e) => setAccForm({ ...accForm, institution: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
-            <select data-testid="account-type-select" value={accForm.type}
-              onChange={(e) => setAccForm({ ...accForm, type: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
-              {ACC_TYPES.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}
-            </select>
-            <input data-testid="account-balance-input" type="number" step="0.01" placeholder="Balance (EUR)"
-              value={accForm.balance} onChange={(e) => setAccForm({ ...accForm, balance: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            <Field label="Account name">
+              <input data-testid="account-name-input" required placeholder="e.g. ABN AMRO Checking"
+                value={accForm.name} onChange={(e) => setAccForm({ ...accForm, name: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            </Field>
+            <Field label="Institution (optional)">
+              <input placeholder="e.g. ABN AMRO, ING, DEGIRO"
+                value={accForm.institution} onChange={(e) => setAccForm({ ...accForm, institution: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            </Field>
+            <Field label="Account type">
+              <select data-testid="account-type-select" value={accForm.type}
+                onChange={(e) => setAccForm({ ...accForm, type: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
+                {ACC_TYPES.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}
+              </select>
+            </Field>
+            <Field label="Starting balance (€)">
+              <input data-testid="account-balance-input" type="number" step="0.01" placeholder="0.00"
+                value={accForm.balance} onChange={(e) => setAccForm({ ...accForm, balance: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+            </Field>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setAccOpen(false)} className="px-4 py-2.5 rounded-full hover:bg-foreground/5">Cancel</button>
               <button data-testid="save-account-btn" type="submit" className="px-5 py-2.5 rounded-full bg-foreground text-background font-medium">Save</button>
@@ -302,27 +310,37 @@ export default function Money() {
       {/* Transaction modal */}
       {txOpen && (
         <Modal onClose={() => setTxOpen(false)}>
-          <form onSubmit={saveTx} className="space-y-3">
+          <form onSubmit={saveTx} className="space-y-4">
             <h2 className="font-display text-2xl font-bold">New transaction</h2>
-            <select value={txForm.account_id} onChange={(e) => setTxForm({ ...txForm, account_id: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-            <input data-testid="tx-date-input" type="date" value={txForm.date}
-              onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-            <input data-testid="tx-desc-input" placeholder="Description" value={txForm.description}
-              onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-            <select value={txForm.category} onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
-              {cats.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
-              <option value="Uncategorized">Uncategorized</option>
-            </select>
-            <input data-testid="tx-amount-input" type="number" step="0.01" placeholder="Amount (negative = expense)"
-              value={txForm.amount} onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-            <div className="text-xs text-muted-foreground">Tip: negative = expense, positive = income. You can attach a receipt after saving.</div>
+            <Field label="Account">
+              <select value={txForm.account_id} onChange={(e) => setTxForm({ ...txForm, account_id: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required>
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Date">
+              <input data-testid="tx-date-input" type="date" value={txForm.date}
+                onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
+            <Field label="Description">
+              <input data-testid="tx-desc-input" placeholder="e.g. Albert Heijn" value={txForm.description}
+                onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
+            <Field label="Category">
+              <select value={txForm.category} onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
+                {cats.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                <option value="Uncategorized">Uncategorized</option>
+              </select>
+            </Field>
+            <Field label="Amount (€) — negative = expense, positive = income">
+              <input data-testid="tx-amount-input" type="number" step="0.01" placeholder="e.g. -23.45"
+                value={txForm.amount} onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </Field>
+            <div className="text-xs text-muted-foreground">You can attach a receipt photo after saving.</div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setTxOpen(false)} className="px-4 py-2.5 rounded-full hover:bg-foreground/5">Cancel</button>
               <button data-testid="save-tx-btn" type="submit" className="px-5 py-2.5 rounded-full bg-foreground text-background font-medium">Save</button>
@@ -342,7 +360,7 @@ export default function Money() {
 
 function Modal({ children, onClose }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-foreground/5 backdrop-blur-md flex items-center justify-center p-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md">
         {children}
       </div>
@@ -406,7 +424,7 @@ function ReceiptViewer({ tx, onClose, onDelete }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-foreground/10 backdrop-blur-lg flex items-center justify-center p-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-4 max-w-2xl w-full">
         <div className="flex items-center justify-between mb-3 px-2">
           <div>
@@ -431,7 +449,6 @@ function ReceiptViewer({ tx, onClose, onDelete }) {
     </div>
   );
 }
-
 function DateRangePresets({ onPick }) {
   const presets = [
     { l: "30d", days: 30 },
@@ -462,6 +479,16 @@ function DateRangePresets({ onPick }) {
           {p.l}
         </button>
       ))}
+    </div>
+  );
+}
+
+
+function Field({ label, children }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground mb-1.5 font-semibold">{label}</div>
+      {children}
     </div>
   );
 }
