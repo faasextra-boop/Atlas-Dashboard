@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
+import { PrefsProvider } from "@/contexts/PrefsContext";
 import { api } from "@/lib/api";
 
 import AppShell from "@/components/AppShell";
@@ -83,10 +84,12 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <BrowserRouter>
-          <AppRouter />
-          <Toaster richColors position="top-right" />
-        </BrowserRouter>
+        <PrefsProvider>
+          <BrowserRouter>
+            <AppRouter />
+            <Toaster richColors position="top-right" />
+          </BrowserRouter>
+        </PrefsProvider>
       </AuthProvider>
     </ThemeProvider>
   );

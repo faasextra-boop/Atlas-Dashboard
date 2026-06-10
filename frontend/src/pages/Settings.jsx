@@ -1,13 +1,16 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
+import { usePrefs } from "@/contexts/PrefsContext";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Sparkles } from "lucide-react";
 import CategoryManager from "@/components/atlas/CategoryManager";
+import { SUPPORTED_CURRENCIES } from "@/lib/format";
 
 export default function Settings() {
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
+  const { prefs, update, currency } = usePrefs();
 
   const reseed = async () => {
     try {
@@ -62,8 +65,16 @@ export default function Settings() {
       </div>
 
       <div className="glass rounded-3xl p-6">
-        <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Currency & locale</div>
-        <div className="mt-2 text-sm">EUR (€) · Dutch (nl-NL) — currently fixed for v1.</div>
+        <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Currency</div>
+        <p className="text-sm text-muted-foreground mt-1">Used everywhere amounts are displayed.</p>
+        <select
+          value={currency}
+          onChange={(e) => update({ primary_currency: e.target.value })}
+          data-testid="currency-select"
+          className="mt-3 px-4 py-2.5 rounded-full bg-secondary/40 border border-border text-sm"
+        >
+          {SUPPORTED_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
       </div>
 
       <div className="glass rounded-3xl p-6 flex items-center justify-between gap-4 flex-wrap">

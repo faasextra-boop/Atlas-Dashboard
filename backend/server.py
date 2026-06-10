@@ -501,6 +501,7 @@ async def delete_category(cid: str, user: dict = Depends(get_current_user)):
 # ---------- User Preferences ----------
 class PreferencesIn(BaseModel):
     dashboard_widgets: Optional[List[str]] = None
+    dashboard_layout: Optional[List[dict]] = None  # [{i, x, y, w, h}]
     primary_currency: Optional[str] = None
 
 
@@ -511,8 +512,11 @@ async def get_preferences(user: dict = Depends(get_current_user)):
         doc = {
             "user_id": user["user_id"],
             "dashboard_widgets": ["net_worth", "allocation", "monthly_spending", "runway", "upcoming_bills", "spending_by_category"],
+            "dashboard_layout": [],
             "primary_currency": "EUR",
         }
+    doc.setdefault("primary_currency", "EUR")
+    doc.setdefault("dashboard_layout", [])
     return doc
 
 
