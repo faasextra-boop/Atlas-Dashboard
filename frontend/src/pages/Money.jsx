@@ -28,6 +28,8 @@ export default function Money() {
   const [q, setQ] = useState("");
   const [filterAcc, setFilterAcc] = useState("");
   const [filterCat, setFilterCat] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [receiptViewer, setReceiptViewer] = useState(null);
   const [accForm, setAccForm] = useState({ name: "", type: "checking", institution: "", balance: 0 });
   const [txForm, setTxForm] = useState({
@@ -41,6 +43,8 @@ export default function Money() {
     if (q) params.q = q;
     if (filterCat) params.category = filterCat;
     if (filterAcc) params.account_id = filterAcc;
+    if (dateFrom) params.date_from = dateFrom;
+    if (dateTo) params.date_to = dateTo;
     const [a, t, c] = await Promise.all([
       api.get("/accounts"),
       api.get("/transactions", { params }),
@@ -51,7 +55,7 @@ export default function Money() {
     setCats(c.data);
     if (!txForm.account_id && a.data[0]) setTxForm((f) => ({ ...f, account_id: a.data[0].id }));
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [q, filterCat, filterAcc]);
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [q, filterCat, filterAcc, dateFrom, dateTo]);
 
   // Accounts
   const saveAccount = async (e) => {
@@ -185,7 +189,7 @@ export default function Money() {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-3 flex-wrap">
+      <div className="flex gap-2 flex-wrap items-center">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input data-testid="search-tx-input" value={q} onChange={(e) => setQ(e.target.value)}
@@ -197,9 +201,29 @@ export default function Money() {
           <option value="">All categories</option>
           {cats.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
         </select>
-        {filterAcc && (
-          <button onClick={() => setFilterAcc("")} className="px-3 py-2.5 rounded-full bg-foreground/10 text-sm flex items-center gap-1">
-            Account filter <X size={13} />
+        <div className="flex items-center gap-1.5">
+          <input
+            data-testid="date-from-input" type="date" value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className="px-3 py-2.5 rounded-full bg-secondary/40 border border-border text-sm"
+            title="From"
+          />
+          <span className="text-muted-foreground text-sm">→</span>
+          <input
+            data-testid="date-to-input" type="date" value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            className="px-3 py-2.5 rounded-full bg-secondary/40 border border-border text-sm"
+            title="To"
+          />
+        </div>
+        <DateRangePresets onPick={(from, to) => { setDateFrom(from); setDateTo(to); }} />
+        {(filterAcc || dateFrom || dateTo) && (
+          <button
+            onClick={() => { setFilterAcc(""); setDateFrom(""); setDateTo(""); }}
+            data-testid="clear-filters-btn"
+            className="px-3 py-2.5 rounded-full bg-foreground/10 text-sm flex items-center gap-1"
+          >
+            Clear <X size={13} />
           </button>
         )}
       </div>
@@ -407,3 +431,38 @@ function ReceiptViewer({ tx, onClose, onDelete }) {
     </div>
   );
 }
+
+function DateRangePresets({ onPick }) {
+  const presets = [
+    { l: "30d", days: 30 },
+    { l: "90d", days: 90 },
+    { l: "YTD", ytd: true },
+    { l: "1y", days: 365 },
+  ];
+  const apply = (p) => {
+    const to = new Date().toISOString().slice(0, 10);
+    let from;
+    if (p.ytd) {
+      const d = new Date(); d.setMonth(0); d.setDate(1);
+      from = d.toISOString().slice(0, 10);
+    } else {
+      const d = new Date(); d.setDate(d.getDate() - p.days);
+      from = d.toISOString().slice(0, 10);
+    }
+    onPick(from, to);
+  };
+  return (
+    <div className="flex gap-1">
+      {presets.map((p) => (
+        <button
+          key={p.l} onClick={() => apply(p)}
+          data-testid={`preset-${p.l}`}
+          className="px-2.5 py-1.5 rounded-full border border-border text-xs hover:bg-foreground/5"
+        >
+          {p.l}
+        </button>
+      ))}
+    </div>
+  );
+}
+

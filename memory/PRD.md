@@ -21,6 +21,12 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - Demo seed (Dutch student persona)
 - Light + dark themes with glass morphism
 
+### v1.3 (investments + filters + budget UX — 2026-02-10)
+- **Holdings management** — full CRUD for stocks/ETFs (`/api/holdings`): symbol, quantity, avg cost, current price. Account balance auto-recomputes from holdings × price.
+- **Live price refresh** — "Refresh prices" button pulls real-time quotes from Yahoo Finance (free, no API key). Supports EU (.AS, .DE, .L) and US tickers.
+- **Date range filter on Money page** — `date_from` / `date_to` query params + frontend date pickers + 30d/90d/YTD/1y presets + Clear.
+- **Compact Budgets layout** — single row per category (was tall cards), inline edit + Enter to save, top summary bar with total vs budget.
+
 ### v1.2 (consolidation + receipts + inline customization — 2026-02-10)
 - **Receipt photos** — attach JPEG/PNG/PDF to any transaction (paperclip icon → upload → view modal with delete). Stored via Emergent Object Storage.
 - **Page consolidation** — 11 nav items → 7. `Money` (accounts + transactions), `Planning` (budgets + recurring + goals tabs), `Wealth` (investments + cash flow tabs), Dashboard, Travel, Assistant, Settings.

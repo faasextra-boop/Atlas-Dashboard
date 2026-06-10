@@ -114,6 +114,15 @@ class TripIn(BaseModel):
     budget: float = 0.0
 
 
+class HoldingIn(BaseModel):
+    account_id: str
+    symbol: str
+    name: Optional[str] = ""
+    quantity: float
+    avg_cost: float = 0.0
+    current_price: float = 0.0
+
+
 class AIChatIn(BaseModel):
     message: str
     session_id: Optional[str] = None
@@ -391,6 +400,8 @@ async def delete_account(account_id: str, user: dict = Depends(get_current_user)
 async def list_transactions(
     user: dict = Depends(get_current_user),
     month: Optional[str] = None,  # YYYY-MM
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     category: Optional[str] = None,
     account_id: Optional[str] = None,
     trip_id: Optional[str] = None,
@@ -400,6 +411,13 @@ async def list_transactions(
     query: dict = {"user_id": user["user_id"]}
     if month:
         query["date"] = {"$regex": f"^{month}"}
+    elif date_from or date_to:
+        date_q = {}
+        if date_from:
+            date_q["$gte"] = date_from
+        if date_to:
+            date_q["$lte"] = date_to
+        query["date"] = date_q
     if category:
         query["category"] = category
     if account_id:
@@ -781,6 +799,108 @@ async def update_goal(gid: str, data: GoalIn, user: dict = Depends(get_current_u
 async def delete_goal(gid: str, user: dict = Depends(get_current_user)):
     await db.goals.delete_one({"id": gid, "user_id": user["user_id"]})
     return {"ok": True}
+
+
+# ---------- Holdings (Investments) ----------
+@api.get("/holdings")
+async def list_holdings(user: dict = Depends(get_current_user), account_id: Optional[str] = None):
+    q = {"user_id": user["user_id"]}
+    if account_id:
+        q["account_id"] = account_id
+    return await db.holdings.find(q, {"_id": 0}).to_list(1000)
+
+
+@api.post("/holdings")
+async def create_holding(data: HoldingIn, user: dict = Depends(get_current_user)):
+    acc = await db.accounts.find_one({"id": data.account_id, "user_id": user["user_id"]})
+    if not acc:
+        raise HTTPException(404, "Account not found")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "symbol": data.symbol.upper().strip(),
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+    }
+    await db.holdings.insert_one(doc)
+    await recompute_investment_balance(user["user_id"], data.account_id)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/holdings/{hid}")
+async def update_holding(hid: str, data: HoldingIn, user: dict = Depends(get_current_user)):
+    res = await db.holdings.update_one(
+        {"id": hid, "user_id": user["user_id"]},
+        {"$set": {**data.model_dump(), "symbol": data.symbol.upper().strip(), "updated_at": now_iso()}},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "Not found")
+    await recompute_investment_balance(user["user_id"], data.account_id)
+    return await db.holdings.find_one({"id": hid}, {"_id": 0})
+
+
+@api.delete("/holdings/{hid}")
+async def delete_holding(hid: str, user: dict = Depends(get_current_user)):
+    h = await db.holdings.find_one({"id": hid, "user_id": user["user_id"]}, {"_id": 0})
+    if not h:
+        raise HTTPException(404, "Not found")
+    await db.holdings.delete_one({"id": hid})
+    await recompute_investment_balance(user["user_id"], h["account_id"])
+    return {"ok": True}
+
+
+async def recompute_investment_balance(user_id: str, account_id: str):
+    """Sum holdings value → set as account balance."""
+    holdings = await db.holdings.find({"user_id": user_id, "account_id": account_id}, {"_id": 0}).to_list(1000)
+    total = sum((h.get("current_price") or 0) * (h.get("quantity") or 0) for h in holdings)
+    if holdings:  # only auto-update if user is using holdings
+        await db.accounts.update_one(
+            {"id": account_id, "user_id": user_id},
+            {"$set": {"balance": total}},
+        )
+
+
+@api.post("/holdings/refresh-prices")
+async def refresh_prices(user: dict = Depends(get_current_user)):
+    """Pull live prices from Yahoo Finance (free, no key needed)."""
+    holdings = await db.holdings.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    if not holdings:
+        return {"updated": 0, "message": "No holdings yet"}
+
+    updated = 0
+    failed = []
+    affected_accounts = set()
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as cx:
+        for h in holdings:
+            sym = h["symbol"]
+            try:
+                r = await cx.get(
+                    f"https://query2.finance.yahoo.com/v8/finance/chart/{sym}",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                if r.status_code == 200:
+                    j = r.json()
+                    meta = j.get("chart", {}).get("result", [{}])[0].get("meta", {})
+                    price = meta.get("regularMarketPrice") or meta.get("previousClose")
+                    if price:
+                        await db.holdings.update_one(
+                            {"id": h["id"]},
+                            {"$set": {"current_price": float(price), "updated_at": now_iso()}},
+                        )
+                        updated += 1
+                        affected_accounts.add(h["account_id"])
+                        continue
+                failed.append(sym)
+            except Exception as e:
+                log.warning(f"Price fetch failed for {sym}: {e}")
+                failed.append(sym)
+
+    for acc_id in affected_accounts:
+        await recompute_investment_balance(user["user_id"], acc_id)
+
+    return {"updated": updated, "failed": failed, "total": len(holdings)}
 
 
 # ---------- Trips ----------
