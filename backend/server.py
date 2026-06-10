@@ -740,6 +740,108 @@ async def delete_budget(budget_id: str, user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+# ---------- Top-down budget ----------
+class BudgetDistributeIn(BaseModel):
+    month: str
+    total: float
+    method: Literal["proportional", "even"] = "proportional"
+
+
+@api.post("/budgets/distribute")
+async def distribute_budget(data: BudgetDistributeIn, user: dict = Depends(get_current_user)):
+    """Distribute a total budget across expense categories.
+    - proportional: use last 3 months' spending proportions
+    - even: evenly split across all expense categories
+    Existing budgets for the month are overwritten.
+    """
+    uid = user["user_id"]
+    cats = await db.categories.find({"user_id": uid, "kind": "expense"}, {"_id": 0}).to_list(1000)
+    cat_names = [c["name"] for c in cats]
+    if not cat_names:
+        raise HTTPException(400, "No expense categories yet")
+
+    if data.method == "even":
+        share = data.total / len(cat_names)
+        weights = {n: share for n in cat_names}
+    else:
+        # proportional: spending in last 90 days
+        from_date = (datetime.now(timezone.utc) - timedelta(days=90)).date().isoformat()
+        pipeline = [
+            {"$match": {"user_id": uid, "amount": {"$lt": 0}, "date": {"$gte": from_date}}},
+            {"$group": {"_id": "$category", "spent": {"$sum": "$amount"}}},
+            {"$project": {"category": "$_id", "_id": 0, "spent": {"$abs": "$spent"}}},
+        ]
+        rows = await db.transactions.aggregate(pipeline).to_list(200)
+        total_past = sum(r["spent"] for r in rows if r["category"] in cat_names)
+        if total_past <= 0:
+            # fallback to even
+            share = data.total / len(cat_names)
+            weights = {n: share for n in cat_names}
+        else:
+            weights = {n: 0.0 for n in cat_names}
+            for r in rows:
+                if r["category"] in weights:
+                    weights[r["category"]] = (r["spent"] / total_past) * data.total
+
+    # write
+    for cat, amt in weights.items():
+        await db.budgets.update_one(
+            {"user_id": uid, "month": data.month, "category": cat},
+            {"$set": {"amount": round(amt, 2), "updated_at": now_iso()},
+             "$setOnInsert": {"id": str(uuid.uuid4()), "user_id": uid,
+                              "month": data.month, "category": cat}},
+            upsert=True,
+        )
+    # store total
+    await db.budget_totals.update_one(
+        {"user_id": uid, "month": data.month},
+        {"$set": {"total": data.total, "method": data.method, "updated_at": now_iso()},
+         "$setOnInsert": {"user_id": uid, "month": data.month}},
+        upsert=True,
+    )
+    return {"ok": True, "categories": len(weights), "total": data.total}
+
+
+@api.get("/budgets/total")
+async def get_total(month: str, user: dict = Depends(get_current_user)):
+    doc = await db.budget_totals.find_one({"user_id": user["user_id"], "month": month}, {"_id": 0})
+    return doc or {"month": month, "total": 0}
+
+
+# ---------- Stock history ----------
+@api.get("/holdings/{hid}/history")
+async def holding_history(hid: str, days: int = 90, user: dict = Depends(get_current_user)):
+    h = await db.holdings.find_one({"id": hid, "user_id": user["user_id"]}, {"_id": 0})
+    if not h:
+        raise HTTPException(404, "Not found")
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    interval = "1d" if days <= 365 else "1wk"
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as cx:
+        r = await cx.get(
+            f"https://query2.finance.yahoo.com/v8/finance/chart/{h['symbol']}",
+            params={"period1": int(start.timestamp()), "period2": int(end.timestamp()), "interval": interval},
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        if r.status_code != 200:
+            return []
+        j = r.json()
+        res = j.get("chart", {}).get("result", [])
+        if not res:
+            return []
+        ts_list = res[0].get("timestamp", [])
+        closes = res[0].get("indicators", {}).get("quote", [{}])[0].get("close", [])
+        qty = h.get("quantity") or 0
+        return [
+            {
+                "date": datetime.fromtimestamp(t, tz=timezone.utc).date().isoformat(),
+                "price": round(c, 2),
+                "value": round(c * qty, 2),
+            }
+            for t, c in zip(ts_list, closes) if c is not None
+        ]
+
+
 # ---------- Recurring Bills ----------
 @api.get("/recurring")
 async def list_recurring(user: dict = Depends(get_current_user)):
@@ -1182,16 +1284,55 @@ async def net_worth_history(months: int = 6, user: dict = Depends(get_current_us
 
 
 @api.get("/dashboard/spending-by-category")
-async def spending_by_category(month: Optional[str] = None, user: dict = Depends(get_current_user)):
-    if not month:
-        month = datetime.now(timezone.utc).strftime("%Y-%m")
+async def spending_by_category(
+    month: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    match: dict = {"user_id": user["user_id"], "amount": {"$lt": 0}}
+    if month:
+        match["date"] = {"$regex": f"^{month}"}
+    elif date_from or date_to:
+        dq = {}
+        if date_from: dq["$gte"] = date_from
+        if date_to: dq["$lte"] = date_to
+        match["date"] = dq
+    else:
+        match["date"] = {"$regex": f"^{datetime.now(timezone.utc).strftime('%Y-%m')}"}
     pipeline = [
-        {"$match": {"user_id": user["user_id"], "date": {"$regex": f"^{month}"}, "amount": {"$lt": 0}}},
+        {"$match": match},
         {"$group": {"_id": "$category", "spent": {"$sum": "$amount"}}},
         {"$project": {"category": "$_id", "_id": 0, "spent": {"$abs": "$spent"}}},
         {"$sort": {"spent": -1}},
     ]
     return await db.transactions.aggregate(pipeline).to_list(100)
+
+
+@api.get("/dashboard/cash-flow")
+async def cash_flow(
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Income + expenses + savings rate over arbitrary date range."""
+    q: dict = {"user_id": user["user_id"]}
+    if date_from or date_to:
+        dq = {}
+        if date_from: dq["$gte"] = date_from
+        if date_to: dq["$lte"] = date_to
+        q["date"] = dq
+    else:
+        q["date"] = {"$regex": f"^{datetime.now(timezone.utc).strftime('%Y-%m')}"}
+    txs = await db.transactions.find(q, {"_id": 0}).to_list(20000)
+    income = sum(t["amount"] for t in txs if t["amount"] > 0)
+    spent = sum(-t["amount"] for t in txs if t["amount"] < 0)
+    return {
+        "income": income, "spent": spent,
+        "net": income - spent,
+        "savings_rate": ((income - spent) / income) if income > 0 else 0,
+        "count": len(txs),
+    }
 
 
 # ---------- AI Assistant ----------

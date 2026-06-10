@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatEUR, currentMonth, apiErr } from "@/lib/format";
 import { toast } from "sonner";
-import { Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 
 const MONTH_NAMES_NL = ["januari","februari","maart","april","mei","juni","juli","augustus","september","oktober","november","december"];
 
@@ -22,19 +22,36 @@ export default function Budgets() {
   const [cats, setCats] = useState([]);
   const [spending, setSpending] = useState([]);
   const [editing, setEditing] = useState({});
+  const [totalInput, setTotalInput] = useState("");
+  const [method, setMethod] = useState("proportional");
+  const [distBusy, setDistBusy] = useState(false);
 
   const load = async () => {
-    const [b, c, s] = await Promise.all([
+    const [b, c, s, t] = await Promise.all([
       api.get(`/budgets?month=${month}`),
       api.get("/categories"),
       api.get(`/dashboard/spending-by-category?month=${month}`),
+      api.get(`/budgets/total?month=${month}`),
     ]);
     setBudgets(b.data);
     setCats(c.data.filter((x) => x.kind === "expense"));
     setSpending(s.data);
+    setTotalInput(t.data?.total ? String(t.data.total) : "");
     setEditing({});
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [month]);
+
+  const distribute = async () => {
+    const total = parseFloat(totalInput);
+    if (!total || total <= 0) { toast.warning("Enter a total budget first"); return; }
+    setDistBusy(true);
+    try {
+      await api.post("/budgets/distribute", { month, total, method });
+      toast.success(`Distributed ${formatEUR(total)} across categories (${method})`);
+      load();
+    } catch (err) { toast.error(apiErr(err)); }
+    finally { setDistBusy(false); }
+  };
 
   const save = async (cat) => {
     const amount = parseFloat(editing[cat]);
@@ -88,21 +105,46 @@ export default function Budgets() {
         </div>
       </div>
 
-      {/* Summary bar */}
-      <div className="glass rounded-2xl px-5 py-4 flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-baseline gap-2">
-          <span className="font-display text-2xl font-bold tabular">{formatEUR(totalSpent)}</span>
-          <span className="text-sm text-muted-foreground">spent of {formatEUR(totalBudget)} budgeted</span>
+      {/* Summary bar + top-down */}
+      <div className="glass rounded-2xl px-5 py-4 space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-baseline gap-2">
+            <span className="font-display text-2xl font-bold tabular">{formatEUR(totalSpent)}</span>
+            <span className="text-sm text-muted-foreground">spent of {formatEUR(totalBudget)} budgeted</span>
+          </div>
+          <div className="flex-1 min-w-[120px] max-w-md h-2 bg-foreground/8 rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all"
+              style={{
+                width: `${Math.min(totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0, 100)}%`,
+                background: totalSpent > totalBudget && totalBudget > 0 ? "#FF453A" :
+                            totalBudget > 0 && totalSpent / totalBudget >= 0.8 ? "#FF9F0A" : "#30D158",
+              }}
+            />
+          </div>
         </div>
-        <div className="flex-1 min-w-[120px] max-w-md h-2 bg-foreground/8 rounded-full overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all"
-            style={{
-              width: `${Math.min(totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0, 100)}%`,
-              background: totalSpent > totalBudget && totalBudget > 0 ? "#FF453A" :
-                          totalBudget > 0 && totalSpent / totalBudget >= 0.8 ? "#FF9F0A" : "#30D158",
-            }}
+        <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-border/40">
+          <Sparkles size={14} className="text-muted-foreground shrink-0" />
+          <span className="text-xs text-muted-foreground shrink-0">Top-down:</span>
+          <input
+            type="number" step="10" placeholder="Total monthly €"
+            value={totalInput} onChange={(e) => setTotalInput(e.target.value)}
+            data-testid="total-budget-input"
+            className="px-3 py-1.5 rounded-full bg-secondary/40 border border-border text-sm w-32 tabular"
           />
+          <select value={method} onChange={(e) => setMethod(e.target.value)}
+            data-testid="distribute-method-select"
+            className="px-3 py-1.5 rounded-full bg-secondary/40 border border-border text-xs">
+            <option value="proportional">By past 90d spending</option>
+            <option value="even">Even split</option>
+          </select>
+          <button
+            onClick={distribute} disabled={distBusy || !totalInput}
+            data-testid="distribute-btn"
+            className="px-4 py-1.5 rounded-full bg-foreground text-background text-sm font-medium disabled:opacity-50"
+          >
+            {distBusy ? "Distributing…" : "Distribute"}
+          </button>
         </div>
       </div>
 

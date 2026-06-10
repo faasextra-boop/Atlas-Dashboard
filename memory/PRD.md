@@ -21,6 +21,13 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - Demo seed (Dutch student persona)
 - Light + dark themes with glass morphism
 
+### v1.5 (universal date range + top-down budgets + stock charts — 2026-02-10)
+- **Universal date range component** — shared picker with presets (7d/30d/90d/YTD/1y/All) + custom from/to. Applied to Cash Flow (replaces fixed monthly view) and ready for more pages.
+- **Cash Flow over any range** — new `/api/dashboard/cash-flow?date_from=&date_to=` endpoint. Returns income, spent, net, savings rate, transaction count for any period.
+- **Top-down budgeting** — set a total monthly budget (e.g. €1500), then auto-distribute via "By past 90d spending" (proportional) or "Even split". New endpoints `/api/budgets/distribute` and `/api/budgets/total`.
+- **Per-stock line chart** — clicking any holding row opens a detail modal with full price chart (1M/3M/6M/1Y/5Y ranges), share count × current price, all-time gain since purchase. Edit moved to a pencil icon.
+- **Auto-sync banks: honest explanation** — PSD2 (EU Open Banking) regulation requires every aggregator (Plaid/GoCardless/TrueLayer/Tink) to register the developer. Cannot be bypassed. CSV + AI categorization remains the most "automatic" path without that.
+
 ### v1.4 (historical cost basis + UX polish — 2026-02-10)
 - **Historical cost basis for old purchases** — new `purchase_date` field + "Lookup" button that fetches the price on that exact date from Yahoo Finance. Bought VWCE 5 years ago? Set the date → click Lookup → cost basis filled automatically.
 - **Portfolio value chart with date range** — Investments page now shows historical portfolio value (1M/3M/1Y/5Y) computed from holdings × historical prices. Respects each holding's purchase date.

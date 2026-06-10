@@ -1,44 +1,53 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { formatEUR, currentMonth, formatPct } from "@/lib/format";
+import { formatEUR, formatPct } from "@/lib/format";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from "recharts";
+import DateRangePicker, { isoToday, isoDaysAgo } from "@/components/atlas/DateRangePicker";
 
 export default function CashFlow() {
-  const [summary, setSummary] = useState(null);
+  const [range, setRange] = useState({ from: isoDaysAgo(30), to: isoToday() });
+  const [cf, setCf] = useState(null);
   const [byCat, setByCat] = useState([]);
 
   useEffect(() => {
-    api.get("/dashboard/summary").then((r) => setSummary(r.data));
-    api.get(`/dashboard/spending-by-category?month=${currentMonth()}`).then((r) => setByCat(r.data));
-  }, []);
+    const params = {};
+    if (range.from) params.date_from = range.from;
+    if (range.to) params.date_to = range.to;
+    api.get("/dashboard/cash-flow", { params }).then((r) => setCf(r.data));
+    api.get("/dashboard/spending-by-category", { params }).then((r) => setByCat(r.data));
+  }, [range]);
 
-  if (!summary) return <div className="text-muted-foreground">Loading…</div>;
+  if (!cf) return <div className="text-muted-foreground">Loading…</div>;
 
   const data = [
-    { name: "Income", v: summary.monthly_income, c: "#30D158" },
-    { name: "Spent", v: summary.monthly_spent, c: "#FF453A" },
-    { name: "Saved", v: Math.max(summary.monthly_income - summary.monthly_spent, 0), c: "#0A84FF" },
+    { name: "Income", v: cf.income, c: "#30D158" },
+    { name: "Spent", v: cf.spent, c: "#FF453A" },
+    { name: "Net", v: Math.max(cf.net, 0), c: "#0A84FF" },
   ];
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-3xl font-bold">Cash Flow</h1>
-        <p className="text-sm text-muted-foreground">This month's money in and out.</p>
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-bold">Cash Flow</h1>
+          <p className="text-sm text-muted-foreground">Money in and out over any time range.</p>
+        </div>
+        <DateRangePicker value={range} onChange={setRange} testid="cf-range" />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <div className="glass rounded-3xl p-6">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Income</div>
-          <div className="font-display text-3xl font-bold tabular mt-2 text-[#30D158]">{formatEUR(summary.monthly_income)}</div>
+          <div className="font-display text-3xl font-bold tabular mt-2 text-[#30D158]">{formatEUR(cf.income)}</div>
         </div>
         <div className="glass rounded-3xl p-6">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Expenses</div>
-          <div className="font-display text-3xl font-bold tabular mt-2 text-[#FF453A]">{formatEUR(summary.monthly_spent)}</div>
+          <div className="font-display text-3xl font-bold tabular mt-2 text-[#FF453A]">{formatEUR(cf.spent)}</div>
         </div>
         <div className="glass rounded-3xl p-6">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Savings Rate</div>
-          <div className="font-display text-3xl font-bold tabular mt-2">{formatPct(summary.savings_rate)}</div>
+          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Net · Savings rate</div>
+          <div className="font-display text-3xl font-bold tabular mt-2">{formatEUR(cf.net)}</div>
+          <div className="text-sm text-muted-foreground">{formatPct(cf.savings_rate)} saved</div>
         </div>
       </div>
 
@@ -62,7 +71,7 @@ export default function CashFlow() {
         <div className="glass rounded-3xl p-6">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Top expense categories</div>
           <div className="space-y-2 mt-4">
-            {byCat.slice(0, 10).map((c, i) => {
+            {byCat.slice(0, 10).map((c) => {
               const max = byCat[0].spent;
               const pct = (c.spent / max) * 100;
               return (

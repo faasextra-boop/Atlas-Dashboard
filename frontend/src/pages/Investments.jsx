@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+/* eslint-disable no-unused-vars */
 import { api } from "@/lib/api";
 import { formatEUR, apiErr, formatDateNL } from "@/lib/format";
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, AreaChart, Area, XAxis, YAxis } from "recharts";
-import { TrendingUp, RefreshCw, Plus, Trash2, X, Search } from "lucide-react";
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, AreaChart, Area, XAxis, YAxis, LineChart, Line } from "recharts";
+import { TrendingUp, RefreshCw, Plus, Trash2, X, Search, LineChart as LineChartIcon, Edit2 } from "lucide-react";
 import { toast } from "sonner";
 
 const COLORS = ["#0A84FF", "#30D158", "#BF5AF2", "#FF9F0A", "#FF453A", "#64D2FF"];
@@ -20,6 +21,7 @@ export default function Investments() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState(null);
+  const [detailHolding, setDetailHolding] = useState(null);
   const [history, setHistory] = useState([]);
   const [range, setRange] = useState(90);
   const [histLoading, setHistLoading] = useState(false);
@@ -258,7 +260,7 @@ export default function Investments() {
       <div className="glass rounded-3xl p-2 overflow-hidden">
         <div className="px-4 py-3 flex items-center justify-between">
           <div className="font-display text-lg font-semibold">Holdings ({holdings.length})</div>
-          <div className="text-xs text-muted-foreground">Tap a row to edit · Prices via Yahoo Finance</div>
+          <div className="text-xs text-muted-foreground">Tap a row to view chart · Prices via Yahoo Finance</div>
         </div>
         {holdings.length === 0 ? (
           <div className="text-center py-10 text-sm text-muted-foreground">
@@ -274,12 +276,12 @@ export default function Investments() {
               return (
                 <li
                   key={h.id}
-                  onClick={() => openEdit(h)}
+                  onClick={() => setDetailHolding(h)}
                   data-testid={`holding-row-${h.symbol}`}
                   className="grid grid-cols-12 items-center gap-3 px-4 py-3 hover:bg-foreground/5 rounded-2xl cursor-pointer"
                 >
                   <div className="col-span-3">
-                    <div className="font-semibold">{h.symbol}</div>
+                    <div className="font-semibold flex items-center gap-1.5">{h.symbol} <LineChartIcon size={12} className="text-muted-foreground" /></div>
                     <div className="text-xs text-muted-foreground truncate">{h.name || "—"}</div>
                     {h.purchase_date && (
                       <div className="text-[10px] text-muted-foreground mt-0.5">Since {formatDateNL(h.purchase_date)}</div>
@@ -294,8 +296,11 @@ export default function Investments() {
                     {g >= 0 ? "+" : ""}{formatEUR(g)}
                     <span className="text-xs ml-1">({gPct.toFixed(1)}%)</span>
                   </div>
-                  <div className="col-span-1 text-right">
-                    <button onClick={(e) => { e.stopPropagation(); del(h.id); }} className="p-1.5 text-muted-foreground hover:text-[#FF453A]">
+                  <div className="col-span-1 flex justify-end gap-1">
+                    <button onClick={(e) => { e.stopPropagation(); openEdit(h); }} className="p-1.5 text-muted-foreground hover:text-foreground" title="Edit">
+                      <Edit2 size={14} />
+                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); del(h.id); }} className="p-1.5 text-muted-foreground hover:text-[#FF453A]" title="Delete">
                       <Trash2 size={14} />
                     </button>
                   </div>
@@ -387,6 +392,96 @@ export default function Investments() {
           </form>
         </div>
       )}
+      {detailHolding && (
+        <HoldingDetail holding={detailHolding} onClose={() => setDetailHolding(null)} onEdit={openEdit} />
+      )}
+    </div>
+  );
+}
+
+function HoldingDetail({ holding, onClose, onEdit }) {
+  const [history, setHistory] = useState([]);
+  const [range, setRange] = useState(90);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    api.get(`/holdings/${holding.id}/history?days=${range}`)
+      .then((r) => setHistory(r.data))
+      .catch(() => setHistory([]))
+      .finally(() => setLoading(false));
+  }, [holding.id, range]);
+
+  const startPrice = history[0]?.price || holding.avg_cost || 0;
+  const endPrice = history[history.length - 1]?.price || holding.current_price || 0;
+  const delta = endPrice - startPrice;
+  const deltaPct = startPrice > 0 ? (delta / startPrice) * 100 : 0;
+  const value = endPrice * (holding.quantity || 0);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <div className="font-display text-3xl font-bold">{holding.symbol}</div>
+            <div className="text-sm text-muted-foreground">{holding.name || "—"}</div>
+            <div className="mt-3 flex items-baseline gap-3 flex-wrap">
+              <div className="font-display text-2xl font-bold tabular">{formatEUR(endPrice)}</div>
+              <div className={`text-sm font-medium ${delta >= 0 ? "text-[#30D158]" : "text-[#FF453A]"}`}>
+                {delta >= 0 ? "+" : ""}{formatEUR(delta)} ({deltaPct.toFixed(2)}%) range
+              </div>
+            </div>
+            <div className="text-xs text-muted-foreground mt-1">
+              {holding.quantity} shares · Value: <span className="font-semibold text-foreground">{formatEUR(value)}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex gap-1 p-1 bg-foreground/5 rounded-full">
+              {[{l:"1M",d:30},{l:"3M",d:90},{l:"6M",d:180},{l:"1Y",d:365},{l:"5Y",d:365*5}].map((r) => (
+                <button key={r.l} onClick={() => setRange(r.d)}
+                  data-testid={`stock-range-${r.l}`}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition ${range === r.d ? "bg-foreground text-background" : "hover:bg-foreground/10"}`}>
+                  {r.l}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => { onClose(); onEdit(holding); }} className="p-2 rounded-full hover:bg-foreground/5">
+              <Edit2 size={15} />
+            </button>
+            <button onClick={onClose} className="p-2 rounded-full hover:bg-foreground/5"><X size={15} /></button>
+          </div>
+        </div>
+        <div className="h-72 mt-6">
+          {loading ? (
+            <div className="h-full flex items-center justify-center text-sm text-muted-foreground">Loading…</div>
+          ) : history.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-sm text-muted-foreground">No history data for this symbol.</div>
+          ) : (
+            <ResponsiveContainer>
+              <LineChart data={history}>
+                <XAxis dataKey="date" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}
+                  interval="preserveStartEnd" minTickGap={60} />
+                <YAxis hide domain={["dataMin", "dataMax"]} />
+                <Tooltip
+                  contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }}
+                  formatter={(v, n) => n === "price" ? formatEUR(v) : formatEUR(v)}
+                  labelFormatter={(l) => l}
+                />
+                <Line dataKey="price" stroke={delta >= 0 ? "#30D158" : "#FF453A"} strokeWidth={2.5} dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+        {holding.purchase_date && (
+          <div className="mt-4 px-4 py-3 rounded-2xl bg-foreground/5 text-sm">
+            <span className="text-muted-foreground">Purchased</span> {formatDateNL(holding.purchase_date)}
+            <span className="text-muted-foreground ml-3">@ {formatEUR(holding.avg_cost)}</span>
+            <span className="ml-3">All-time: <span className={`font-semibold ${endPrice >= holding.avg_cost ? "text-[#30D158]" : "text-[#FF453A]"}`}>
+              {endPrice >= holding.avg_cost ? "+" : ""}{((endPrice - holding.avg_cost) / holding.avg_cost * 100).toFixed(2)}%
+            </span></span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
