@@ -1,89 +1,961 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+import os
+import uuid
+import logging
+import secrets
+import httpx
+import bcrypt
+import jwt
+from datetime import datetime, timezone, timedelta, date
+from typing import List, Optional, Literal
 
-# Create the main app without a prefix
-app = FastAPI()
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, Query
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+# ---------- Setup ----------
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ["DB_NAME"]
+JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_ALGO = "HS256"
+EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
+
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
+
+app = FastAPI(title="Atlas Finance API")
+api = APIRouter(prefix="/api")
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("atlas")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+# ---------- Models ----------
+class RegisterIn(BaseModel):
+    email: EmailStr
+    password: str
+    name: Optional[str] = None
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+class UserOut(BaseModel):
+    user_id: str
+    email: str
+    name: Optional[str] = None
+    picture: Optional[str] = None
+    provider: str = "email"
 
-# Include the router in the main app
-app.include_router(api_router)
+
+class AccountIn(BaseModel):
+    name: str
+    type: Literal["checking", "savings", "cash", "investment", "credit_card", "loan"]
+    institution: Optional[str] = ""
+    balance: float = 0.0
+    currency: str = "EUR"
+    notes: Optional[str] = ""
+
+
+class TransactionIn(BaseModel):
+    account_id: str
+    date: str  # YYYY-MM-DD
+    description: str
+    category: str = "Uncategorized"
+    amount: float  # positive=income, negative=expense
+    notes: Optional[str] = ""
+    trip_id: Optional[str] = None
+
+
+class CategoryIn(BaseModel):
+    name: str
+    kind: Literal["income", "expense"] = "expense"
+    color: Optional[str] = "#007AFF"
+    icon: Optional[str] = "circle"
+
+
+class BudgetIn(BaseModel):
+    month: str  # YYYY-MM
+    category: str
+    amount: float
+
+
+class RecurringIn(BaseModel):
+    name: str
+    amount: float
+    category: str = "Bills"
+    due_day: int = 1
+    account_id: Optional[str] = None
+    active: bool = True
+
+
+class GoalIn(BaseModel):
+    name: str
+    target_amount: float
+    current_amount: float = 0.0
+    target_date: Optional[str] = None
+
+
+class TripIn(BaseModel):
+    destination: str
+    start_date: str
+    end_date: str
+    budget: float = 0.0
+
+
+class AIChatIn(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+
+
+# ---------- Helpers ----------
+def hash_password(pw: str) -> str:
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(pw: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(pw.encode(), hashed.encode())
+    except Exception:
+        return False
+
+
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+        "type": "access",
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
+
+
+def set_auth_cookie(response: Response, token: str):
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+
+
+def clear_auth_cookie(response: Response):
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("session_token", path="/")
+
+
+async def get_current_user(request: Request) -> dict:
+    # 1. JWT access_token cookie or Authorization header
+    token = request.cookies.get("access_token")
+    if not token:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:]
+    if token:
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO])
+            if payload.get("type") == "access":
+                user = await db.users.find_one({"user_id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+                if user:
+                    return user
+        except jwt.PyJWTError:
+            pass
+
+    # 2. Emergent Google session_token cookie
+    st = request.cookies.get("session_token")
+    if st:
+        sess = await db.user_sessions.find_one({"session_token": st}, {"_id": 0})
+        if sess:
+            exp = sess.get("expires_at")
+            if isinstance(exp, str):
+                exp = datetime.fromisoformat(exp)
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp >= datetime.now(timezone.utc):
+                user = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0, "password_hash": 0})
+                if user:
+                    return user
+
+    raise HTTPException(status_code=401, detail="Not authenticated")
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ---------- Defaults ----------
+DEFAULT_CATEGORIES = [
+    {"name": "Rent", "kind": "expense", "color": "#FF453A", "icon": "home"},
+    {"name": "Insurance", "kind": "expense", "color": "#FF9F0A", "icon": "shield"},
+    {"name": "Phone", "kind": "expense", "color": "#0A84FF", "icon": "smartphone"},
+    {"name": "Groceries", "kind": "expense", "color": "#32D74B", "icon": "shopping-cart"},
+    {"name": "Restaurants", "kind": "expense", "color": "#FF6482", "icon": "utensils"},
+    {"name": "Coffee", "kind": "expense", "color": "#BF5AF2", "icon": "coffee"},
+    {"name": "Public Transit", "kind": "expense", "color": "#64D2FF", "icon": "train"},
+    {"name": "Rideshare", "kind": "expense", "color": "#FFD60A", "icon": "car"},
+    {"name": "Entertainment", "kind": "expense", "color": "#FF375F", "icon": "film"},
+    {"name": "Shopping", "kind": "expense", "color": "#5E5CE6", "icon": "shopping-bag"},
+    {"name": "Subscriptions", "kind": "expense", "color": "#30D158", "icon": "repeat"},
+    {"name": "Travel", "kind": "expense", "color": "#FF9F0A", "icon": "plane"},
+    {"name": "Health", "kind": "expense", "color": "#FF453A", "icon": "heart"},
+    {"name": "Education", "kind": "expense", "color": "#0A84FF", "icon": "book"},
+    {"name": "Salary", "kind": "income", "color": "#32D74B", "icon": "briefcase"},
+    {"name": "Freelance", "kind": "income", "color": "#30D158", "icon": "laptop"},
+    {"name": "Other Income", "kind": "income", "color": "#64D2FF", "icon": "trending-up"},
+]
+
+
+async def seed_user_defaults(user_id: str):
+    existing = await db.categories.count_documents({"user_id": user_id})
+    if existing == 0:
+        docs = [
+            {"id": str(uuid.uuid4()), "user_id": user_id, **c, "created_at": now_iso()}
+            for c in DEFAULT_CATEGORIES
+        ]
+        await db.categories.insert_many(docs)
+
+
+# ---------- Auth Endpoints ----------
+@api.post("/auth/register")
+async def register(data: RegisterIn, response: Response):
+    email = data.email.lower().strip()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    user_doc = {
+        "user_id": user_id,
+        "email": email,
+        "name": data.name or email.split("@")[0],
+        "password_hash": hash_password(data.password),
+        "provider": "email",
+        "picture": None,
+        "created_at": now_iso(),
+    }
+    await db.users.insert_one(user_doc)
+    await seed_user_defaults(user_id)
+    token = create_access_token(user_id, email)
+    set_auth_cookie(response, token)
+    return {"user_id": user_id, "email": email, "name": user_doc["name"], "provider": "email", "access_token": token}
+
+
+@api.post("/auth/login")
+async def login(data: LoginIn, response: Response):
+    email = data.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    if not user or not user.get("password_hash") or not verify_password(data.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    await seed_user_defaults(user["user_id"])
+    token = create_access_token(user["user_id"], email)
+    set_auth_cookie(response, token)
+    return {
+        "user_id": user["user_id"],
+        "email": email,
+        "name": user.get("name"),
+        "picture": user.get("picture"),
+        "provider": user.get("provider", "email"),
+        "access_token": token,
+    }
+
+
+@api.post("/auth/session")
+async def google_session(request: Request, response: Response):
+    """Exchange Emergent Google session_id for our session_token."""
+    body = await request.json()
+    session_id = body.get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Missing session_id")
+    async with httpx.AsyncClient(timeout=20) as cx:
+        r = await cx.get(
+            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+            headers={"X-Session-ID": session_id},
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid session")
+        data = r.json()
+
+    email = data["email"].lower()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        user = {
+            "user_id": user_id,
+            "email": email,
+            "name": data.get("name"),
+            "picture": data.get("picture"),
+            "provider": "google",
+            "created_at": now_iso(),
+        }
+        await db.users.insert_one(user)
+    else:
+        user_id = user["user_id"]
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": data.get("name"), "picture": data.get("picture")}},
+        )
+    await seed_user_defaults(user_id)
+
+    session_token = data["session_token"]
+    await db.user_sessions.insert_one({
+        "session_token": session_token,
+        "user_id": user_id,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
+        "created_at": now_iso(),
+    })
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+    return {
+        "user_id": user_id,
+        "email": email,
+        "name": data.get("name"),
+        "picture": data.get("picture"),
+        "provider": "google",
+    }
+
+
+@api.get("/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    return user
+
+
+@api.post("/auth/logout")
+async def logout(request: Request, response: Response):
+    st = request.cookies.get("session_token")
+    if st:
+        await db.user_sessions.delete_one({"session_token": st})
+    clear_auth_cookie(response)
+    return {"ok": True}
+
+
+# ---------- Accounts ----------
+@api.get("/accounts")
+async def list_accounts(user: dict = Depends(get_current_user)):
+    docs = await db.accounts.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    return docs
+
+
+@api.post("/accounts")
+async def create_account(data: AccountIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "created_at": now_iso(),
+    }
+    await db.accounts.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/accounts/{account_id}")
+async def update_account(account_id: str, data: AccountIn, user: dict = Depends(get_current_user)):
+    res = await db.accounts.update_one(
+        {"id": account_id, "user_id": user["user_id"]},
+        {"$set": data.model_dump()},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "Account not found")
+    doc = await db.accounts.find_one({"id": account_id}, {"_id": 0})
+    return doc
+
+
+@api.delete("/accounts/{account_id}")
+async def delete_account(account_id: str, user: dict = Depends(get_current_user)):
+    await db.accounts.delete_one({"id": account_id, "user_id": user["user_id"]})
+    await db.transactions.delete_many({"account_id": account_id, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+# ---------- Transactions ----------
+@api.get("/transactions")
+async def list_transactions(
+    user: dict = Depends(get_current_user),
+    month: Optional[str] = None,  # YYYY-MM
+    category: Optional[str] = None,
+    account_id: Optional[str] = None,
+    trip_id: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = 500,
+):
+    query: dict = {"user_id": user["user_id"]}
+    if month:
+        query["date"] = {"$regex": f"^{month}"}
+    if category:
+        query["category"] = category
+    if account_id:
+        query["account_id"] = account_id
+    if trip_id:
+        query["trip_id"] = trip_id
+    if q:
+        query["description"] = {"$regex": q, "$options": "i"}
+    docs = await db.transactions.find(query, {"_id": 0}).sort("date", -1).to_list(limit)
+    return docs
+
+
+@api.post("/transactions")
+async def create_transaction(data: TransactionIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "created_at": now_iso(),
+    }
+    await db.transactions.insert_one(doc)
+    # update balance
+    await db.accounts.update_one(
+        {"id": data.account_id, "user_id": user["user_id"]},
+        {"$inc": {"balance": data.amount}},
+    )
+    doc.pop("_id", None)
+    return doc
+
+
+@api.delete("/transactions/{tx_id}")
+async def delete_transaction(tx_id: str, user: dict = Depends(get_current_user)):
+    tx = await db.transactions.find_one({"id": tx_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not tx:
+        raise HTTPException(404, "Not found")
+    await db.transactions.delete_one({"id": tx_id})
+    await db.accounts.update_one(
+        {"id": tx["account_id"], "user_id": user["user_id"]},
+        {"$inc": {"balance": -tx["amount"]}},
+    )
+    return {"ok": True}
+
+
+# ---------- Categories ----------
+@api.get("/categories")
+async def list_categories(user: dict = Depends(get_current_user)):
+    docs = await db.categories.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    return docs
+
+
+@api.post("/categories")
+async def create_category(data: CategoryIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "created_at": now_iso(),
+    }
+    await db.categories.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+# ---------- Budgets ----------
+@api.get("/budgets")
+async def list_budgets(month: str, user: dict = Depends(get_current_user)):
+    docs = await db.budgets.find({"user_id": user["user_id"], "month": month}, {"_id": 0}).to_list(1000)
+    return docs
+
+
+@api.post("/budgets")
+async def upsert_budget(data: BudgetIn, user: dict = Depends(get_current_user)):
+    await db.budgets.update_one(
+        {"user_id": user["user_id"], "month": data.month, "category": data.category},
+        {"$set": {"amount": data.amount, "updated_at": now_iso()},
+         "$setOnInsert": {"id": str(uuid.uuid4()), "user_id": user["user_id"],
+                          "month": data.month, "category": data.category}},
+        upsert=True,
+    )
+    doc = await db.budgets.find_one(
+        {"user_id": user["user_id"], "month": data.month, "category": data.category},
+        {"_id": 0},
+    )
+    return doc
+
+
+@api.delete("/budgets/{budget_id}")
+async def delete_budget(budget_id: str, user: dict = Depends(get_current_user)):
+    await db.budgets.delete_one({"id": budget_id, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+# ---------- Recurring Bills ----------
+@api.get("/recurring")
+async def list_recurring(user: dict = Depends(get_current_user)):
+    docs = await db.recurring.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    return docs
+
+
+@api.post("/recurring")
+async def create_recurring(data: RecurringIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "created_at": now_iso(),
+    }
+    await db.recurring.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.delete("/recurring/{rid}")
+async def delete_recurring(rid: str, user: dict = Depends(get_current_user)):
+    await db.recurring.delete_one({"id": rid, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+# ---------- Goals ----------
+@api.get("/goals")
+async def list_goals(user: dict = Depends(get_current_user)):
+    docs = await db.goals.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    return docs
+
+
+@api.post("/goals")
+async def create_goal(data: GoalIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "created_at": now_iso(),
+    }
+    await db.goals.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/goals/{gid}")
+async def update_goal(gid: str, data: GoalIn, user: dict = Depends(get_current_user)):
+    res = await db.goals.update_one(
+        {"id": gid, "user_id": user["user_id"]}, {"$set": data.model_dump()}
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "Goal not found")
+    return await db.goals.find_one({"id": gid}, {"_id": 0})
+
+
+@api.delete("/goals/{gid}")
+async def delete_goal(gid: str, user: dict = Depends(get_current_user)):
+    await db.goals.delete_one({"id": gid, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+# ---------- Trips ----------
+@api.get("/trips")
+async def list_trips(user: dict = Depends(get_current_user)):
+    trips = await db.trips.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    # compute spent
+    for t in trips:
+        agg = await db.transactions.aggregate([
+            {"$match": {"user_id": user["user_id"], "trip_id": t["id"]}},
+            {"$group": {"_id": None, "spent": {"$sum": "$amount"}}},
+        ]).to_list(1)
+        t["spent"] = abs(agg[0]["spent"]) if agg else 0.0
+    return trips
+
+
+@api.post("/trips")
+async def create_trip(data: TripIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        **data.model_dump(),
+        "created_at": now_iso(),
+    }
+    await db.trips.insert_one(doc)
+    doc.pop("_id", None)
+    doc["spent"] = 0.0
+    return doc
+
+
+@api.delete("/trips/{tid}")
+async def delete_trip(tid: str, user: dict = Depends(get_current_user)):
+    await db.trips.delete_one({"id": tid, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+# ---------- Dashboard ----------
+@api.get("/dashboard/summary")
+async def dashboard_summary(user: dict = Depends(get_current_user)):
+    uid = user["user_id"]
+    accounts = await db.accounts.find({"user_id": uid}, {"_id": 0}).to_list(1000)
+
+    assets = 0.0
+    liabilities = 0.0
+    cash = 0.0
+    investments = 0.0
+    savings = 0.0
+    for a in accounts:
+        b = a["balance"]
+        if a["type"] in ("credit_card", "loan"):
+            liabilities += abs(b)
+        else:
+            assets += b
+            if a["type"] in ("checking", "cash"):
+                cash += b
+            elif a["type"] == "savings":
+                savings += b
+            elif a["type"] == "investment":
+                investments += b
+
+    net_worth = assets - liabilities
+
+    # Monthly spending (current month)
+    today = datetime.now(timezone.utc)
+    cur_month = today.strftime("%Y-%m")
+    txs = await db.transactions.find(
+        {"user_id": uid, "date": {"$regex": f"^{cur_month}"}}, {"_id": 0}
+    ).to_list(5000)
+    spent = sum(-t["amount"] for t in txs if t["amount"] < 0)
+    income = sum(t["amount"] for t in txs if t["amount"] > 0)
+
+    # Total budget for month
+    budgets = await db.budgets.find({"user_id": uid, "month": cur_month}, {"_id": 0}).to_list(1000)
+    total_budget = sum(b["amount"] for b in budgets)
+
+    # Average monthly spending (last 3 months) -> cash runway
+    months_back = []
+    for i in range(1, 4):
+        m = (today.replace(day=1) - timedelta(days=30 * i)).strftime("%Y-%m")
+        months_back.append(m)
+    past_txs = await db.transactions.find(
+        {"user_id": uid, "date": {"$regex": "|".join(months_back)}}, {"_id": 0}
+    ).to_list(10000) if months_back else []
+    past_spend = sum(-t["amount"] for t in past_txs if t["amount"] < 0)
+    avg_monthly_spend = (past_spend / 3) if past_spend else max(spent, 1)
+    liquid = cash + savings
+    runway_months = (liquid / avg_monthly_spend) if avg_monthly_spend > 0 else 0
+
+    # Upcoming bills (next 30 days based on due_day)
+    bills = await db.recurring.find({"user_id": uid, "active": True}, {"_id": 0}).to_list(1000)
+    today_day = today.day
+    upcoming = []
+    for b in bills:
+        dd = b.get("due_day", 1)
+        due = today.replace(day=min(dd, 28))
+        if dd < today_day:
+            # next month
+            nm = today.month + 1
+            ny = today.year + (1 if nm > 12 else 0)
+            nm = 1 if nm > 12 else nm
+            due = due.replace(year=ny, month=nm)
+        days_until = (due.date() - today.date()).days
+        upcoming.append({**b, "next_due_date": due.date().isoformat(), "days_until": days_until})
+    upcoming.sort(key=lambda x: x["days_until"])
+
+    return {
+        "net_worth": net_worth,
+        "assets": assets,
+        "liabilities": liabilities,
+        "cash": cash,
+        "investments": investments,
+        "savings": savings,
+        "monthly_spent": spent,
+        "monthly_income": income,
+        "monthly_budget": total_budget,
+        "runway_months": runway_months,
+        "upcoming_bills": upcoming[:5],
+        "savings_rate": ((income - spent) / income) if income > 0 else 0,
+    }
+
+
+@api.get("/dashboard/net-worth-history")
+async def net_worth_history(months: int = 6, user: dict = Depends(get_current_user)):
+    """Synthetic month-by-month net worth based on transactions before each month-end."""
+    uid = user["user_id"]
+    accounts = await db.accounts.find({"user_id": uid}, {"_id": 0}).to_list(1000)
+    current_nw = sum(
+        a["balance"] if a["type"] not in ("credit_card", "loan") else -abs(a["balance"])
+        for a in accounts
+    )
+
+    today = datetime.now(timezone.utc).replace(day=1)
+    history = []
+    for i in range(months, -1, -1):
+        m_date = today - timedelta(days=30 * i)
+        m_str = m_date.strftime("%Y-%m")
+        # txs after that month (we subtract their net effect)
+        future_txs = await db.transactions.find(
+            {"user_id": uid, "date": {"$gt": f"{m_str}-31"}}, {"_id": 0}
+        ).to_list(10000)
+        future_net = sum(t["amount"] for t in future_txs)
+        nw_at_month = current_nw - future_net
+        history.append({"month": m_str, "net_worth": round(nw_at_month, 2)})
+    return history
+
+
+@api.get("/dashboard/spending-by-category")
+async def spending_by_category(month: Optional[str] = None, user: dict = Depends(get_current_user)):
+    if not month:
+        month = datetime.now(timezone.utc).strftime("%Y-%m")
+    pipeline = [
+        {"$match": {"user_id": user["user_id"], "date": {"$regex": f"^{month}"}, "amount": {"$lt": 0}}},
+        {"$group": {"_id": "$category", "spent": {"$sum": "$amount"}}},
+        {"$project": {"category": "$_id", "_id": 0, "spent": {"$abs": "$spent"}}},
+        {"$sort": {"spent": -1}},
+    ]
+    return await db.transactions.aggregate(pipeline).to_list(100)
+
+
+# ---------- AI Assistant ----------
+@api.post("/ai/chat")
+async def ai_chat(data: AIChatIn, user: dict = Depends(get_current_user)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(500, "AI key not configured")
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+    except Exception as e:
+        raise HTTPException(500, f"emergentintegrations missing: {e}")
+
+    uid = user["user_id"]
+    summary = await dashboard_summary(user)  # type: ignore
+    cur_month = datetime.now(timezone.utc).strftime("%Y-%m")
+    by_cat = await spending_by_category(cur_month, user)  # type: ignore
+    recent = await db.transactions.find(
+        {"user_id": uid}, {"_id": 0}
+    ).sort("date", -1).to_list(30)
+
+    def fmt_eur(v):
+        return f"€{v:,.2f}"
+
+    context = (
+        f"User: {user.get('name', user['email'])}\n"
+        f"Net Worth: {fmt_eur(summary['net_worth'])}\n"
+        f"Cash: {fmt_eur(summary['cash'])} | Savings: {fmt_eur(summary['savings'])} | "
+        f"Investments: {fmt_eur(summary['investments'])} | Liabilities: {fmt_eur(summary['liabilities'])}\n"
+        f"This month — Income: {fmt_eur(summary['monthly_income'])} | "
+        f"Spent: {fmt_eur(summary['monthly_spent'])} | Budget: {fmt_eur(summary['monthly_budget'])}\n"
+        f"Cash runway: {summary['runway_months']:.1f} months\n"
+        f"Spending by category ({cur_month}): "
+        + ", ".join(f"{c['category']}={fmt_eur(c['spent'])}" for c in by_cat[:10])
+        + "\n"
+        f"Recent transactions (latest 30):\n"
+        + "\n".join(
+            f"- {t['date']} {t['description']} ({t['category']}) {fmt_eur(t['amount'])}"
+            for t in recent
+        )
+    )
+
+    session_id = data.session_id or f"chat_{uid}"
+    system_message = (
+        "You are Atlas, a personal finance assistant for a college student in the Netherlands. "
+        "Use only the user's data below to answer. Be concise, friendly, and actionable. "
+        "Format amounts in EUR. Offer one specific suggestion per response when relevant.\n\n"
+        f"=== USER FINANCIAL DATA ===\n{context}\n=== END ==="
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message=system_message,
+    ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+
+    reply = await chat.send_message(UserMessage(text=data.message))
+
+    await db.ai_chats.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": uid,
+        "session_id": session_id,
+        "user_message": data.message,
+        "assistant_message": reply,
+        "created_at": now_iso(),
+    })
+    return {"reply": reply, "session_id": session_id}
+
+
+# ---------- CSV Import ----------
+@api.post("/transactions/import")
+async def import_csv(payload: dict, user: dict = Depends(get_current_user)):
+    """Accepts {account_id, rows: [{date, description, category, amount}]}"""
+    account_id = payload.get("account_id")
+    rows = payload.get("rows", [])
+    if not account_id or not rows:
+        raise HTTPException(400, "account_id and rows required")
+    docs = []
+    total = 0.0
+    for r in rows:
+        try:
+            amt = float(r["amount"])
+        except Exception:
+            continue
+        docs.append({
+            "id": str(uuid.uuid4()),
+            "user_id": user["user_id"],
+            "account_id": account_id,
+            "date": r.get("date", datetime.now(timezone.utc).date().isoformat()),
+            "description": r.get("description", ""),
+            "category": r.get("category", "Uncategorized"),
+            "amount": amt,
+            "notes": r.get("notes", ""),
+            "created_at": now_iso(),
+        })
+        total += amt
+    if docs:
+        await db.transactions.insert_many(docs)
+        await db.accounts.update_one(
+            {"id": account_id, "user_id": user["user_id"]},
+            {"$inc": {"balance": total}},
+        )
+    return {"imported": len(docs)}
+
+
+# ---------- Seed Demo ----------
+@api.post("/seed/demo")
+async def seed_demo(user: dict = Depends(get_current_user)):
+    uid = user["user_id"]
+    # only seed if no accounts yet
+    if await db.accounts.count_documents({"user_id": uid}) > 0:
+        return {"ok": True, "skipped": True}
+
+    accs = [
+        {"id": str(uuid.uuid4()), "user_id": uid, "name": "ABN AMRO Checking", "type": "checking",
+         "institution": "ABN AMRO", "balance": 0, "currency": "EUR", "notes": "", "created_at": now_iso()},
+        {"id": str(uuid.uuid4()), "user_id": uid, "name": "ING Savings", "type": "savings",
+         "institution": "ING", "balance": 4200, "currency": "EUR", "notes": "", "created_at": now_iso()},
+        {"id": str(uuid.uuid4()), "user_id": uid, "name": "DEGIRO Portfolio", "type": "investment",
+         "institution": "DEGIRO", "balance": 3850, "currency": "EUR", "notes": "ETF + stocks", "created_at": now_iso()},
+        {"id": str(uuid.uuid4()), "user_id": uid, "name": "Wallet", "type": "cash",
+         "institution": "Cash", "balance": 120, "currency": "EUR", "notes": "", "created_at": now_iso()},
+    ]
+    await db.accounts.insert_many(accs)
+    checking = accs[0]["id"]
+
+    today = datetime.now(timezone.utc).date()
+    cur_month = today.strftime("%Y-%m")
+    sample_txs = [
+        (-850.00, "Rent — Amsterdam Studio", "Rent", 1),
+        (-45.99, "Vodafone Phone Bill", "Phone", 2),
+        (-12.50, "Spotify Premium", "Subscriptions", 3),
+        (-9.99, "Netflix", "Subscriptions", 5),
+        (-67.30, "Albert Heijn Groceries", "Groceries", 4),
+        (-23.40, "HEMA", "Shopping", 6),
+        (-4.80, "Coffee — Bocca", "Coffee", 7),
+        (-14.20, "Train — NS Amsterdam-Utrecht", "Public Transit", 8),
+        (-32.00, "Foppen Restaurant", "Restaurants", 9),
+        (-89.00, "Zalando Order", "Shopping", 10),
+        (-6.50, "Coffee — Lot Sixty One", "Coffee", 11),
+        (-52.10, "AH XL Weekly Shop", "Groceries", 12),
+        (-18.00, "Cinema — Pathé", "Entertainment", 13),
+        (1450.00, "Part-time Job Salary", "Salary", 14),
+        (-7.50, "Uber Eats", "Restaurants", 15),
+        (-3.20, "Croissant + Coffee", "Coffee", 16),
+        (-29.99, "Bol.com — Book", "Education", 17),
+    ]
+    docs = []
+    for amt, desc, cat, day in sample_txs:
+        try:
+            d = today.replace(day=day)
+        except Exception:
+            continue
+        docs.append({
+            "id": str(uuid.uuid4()), "user_id": uid, "account_id": checking,
+            "date": d.isoformat(), "description": desc, "category": cat,
+            "amount": amt, "notes": "", "created_at": now_iso(),
+        })
+    await db.transactions.insert_many(docs)
+    # update checking balance with net
+    net = sum(t["amount"] for t in docs)
+    await db.accounts.update_one({"id": checking}, {"$inc": {"balance": net}})
+
+    # budgets
+    bdg = [
+        ("Rent", 900), ("Groceries", 200), ("Restaurants", 80), ("Coffee", 40),
+        ("Subscriptions", 30), ("Public Transit", 60), ("Entertainment", 50),
+        ("Shopping", 100), ("Phone", 50),
+    ]
+    for cat, amt in bdg:
+        await db.budgets.insert_one({
+            "id": str(uuid.uuid4()), "user_id": uid, "month": cur_month,
+            "category": cat, "amount": amt, "updated_at": now_iso(),
+        })
+
+    # recurring
+    rec = [
+        ("Rent — Amsterdam Studio", 850, "Rent", 1),
+        ("Vodafone Phone Bill", 45.99, "Phone", 2),
+        ("Spotify", 12.50, "Subscriptions", 3),
+        ("Netflix", 9.99, "Subscriptions", 5),
+        ("Health Insurance — CZ", 138, "Insurance", 25),
+    ]
+    for n, a, c, d in rec:
+        await db.recurring.insert_one({
+            "id": str(uuid.uuid4()), "user_id": uid, "name": n,
+            "amount": a, "category": c, "due_day": d,
+            "account_id": checking, "active": True, "created_at": now_iso(),
+        })
+
+    # goals
+    goals = [
+        ("Emergency Fund", 5000, 2100, None),
+        ("Summer Trip — Lisbon", 1200, 400, None),
+        ("New Laptop", 1800, 650, None),
+    ]
+    for n, t, c, dt in goals:
+        await db.goals.insert_one({
+            "id": str(uuid.uuid4()), "user_id": uid, "name": n,
+            "target_amount": t, "current_amount": c, "target_date": dt,
+            "created_at": now_iso(),
+        })
+
+    # trips
+    trip = {
+        "id": str(uuid.uuid4()), "user_id": uid, "destination": "Lisbon, Portugal",
+        "start_date": "2026-07-15", "end_date": "2026-07-22", "budget": 1200,
+        "created_at": now_iso(),
+    }
+    await db.trips.insert_one(trip)
+
+    return {"ok": True}
+
+
+# ---------- Health ----------
+@api.get("/")
+async def health():
+    return {"app": "Atlas Finance", "status": "ok"}
+
+
+# ---------- Startup ----------
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("email", unique=True)
+    await db.accounts.create_index("user_id")
+    await db.transactions.create_index([("user_id", 1), ("date", -1)])
+    await db.budgets.create_index([("user_id", 1), ("month", 1), ("category", 1)], unique=True)
+    await db.user_sessions.create_index("session_token", unique=True)
+    log.info("Atlas Finance backend started")
+
+
+app.include_router(api)
+
+# CORS
+origins = os.environ.get("CORS_ORIGINS", "").split(",")
+origins = [o.strip() for o in origins if o.strip()]
+if FRONTEND_URL and FRONTEND_URL not in origins:
+    origins.append(FRONTEND_URL)
+if not origins:
+    origins = ["*"]
 
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=origins,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
+async def shutdown():
     client.close()
