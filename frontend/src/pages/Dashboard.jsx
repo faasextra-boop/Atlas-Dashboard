@@ -17,19 +17,22 @@ export default function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [history, setHistory] = useState([]);
   const [bycat, setBycat] = useState([]);
+  const [prefs, setPrefs] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const load = async () => {
     setLoading(true);
     try {
-      const [s, h, c] = await Promise.all([
+      const [s, h, c, p] = await Promise.all([
         api.get("/dashboard/summary"),
         api.get("/dashboard/net-worth-history?months=6"),
         api.get("/dashboard/spending-by-category"),
+        api.get("/preferences"),
       ]);
       setSummary(s.data);
       setHistory(h.data);
       setBycat(c.data);
+      setPrefs(p.data);
     } catch (e) {
       console.error(e);
     } finally {
@@ -66,6 +69,9 @@ export default function Dashboard() {
 
   const runwayPct = Math.min(summary.runway_months / 12, 1);
 
+  const widgets = prefs?.dashboard_widgets || ["net_worth", "allocation", "monthly_spending", "runway", "upcoming_bills", "spending_by_category"];
+  const show = (k) => widgets.includes(k);
+
   return (
     <div className="space-y-6">
       {noData && (
@@ -86,6 +92,7 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Net Worth Hero */}
+        {show("net_worth") && (
         <div className="glass rounded-3xl p-7 lg:col-span-2">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Net Worth</div>
           <div className="mt-2 flex items-baseline gap-3 flex-wrap">
@@ -133,8 +140,10 @@ export default function Dashboard() {
             </div>
           )}
         </div>
+        )}
 
         {/* Allocation */}
+        {show("allocation") && (
         <div className="glass rounded-3xl p-7">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Assets Breakdown</div>
           {allocation.length === 0 ? (
@@ -153,10 +162,12 @@ export default function Dashboard() {
             </div>
           )}
         </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Monthly Spending */}
+        {show("monthly_spending") && (
         <div className="glass rounded-3xl p-6">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">This Month</div>
           <div data-testid="monthly-spent-value" className="font-display text-3xl font-bold tabular mt-2">
@@ -178,8 +189,10 @@ export default function Dashboard() {
               : <>Set a <Link to="/budgets" className="underline">budget</Link> to track progress</>}
           </div>
         </div>
+        )}
 
         {/* Cash Runway */}
+        {show("runway") && (
         <div className="glass rounded-3xl p-6">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Cash Runway</div>
           <div data-testid="runway-value" className="font-display text-3xl font-bold tabular mt-2">
@@ -193,8 +206,10 @@ export default function Dashboard() {
           </div>
           <div className="text-xs mt-2 text-muted-foreground">12-month target</div>
         </div>
+        )}
 
         {/* Upcoming Bills */}
+        {show("upcoming_bills") && (
         <div className="glass rounded-3xl p-6">
           <div className="flex items-center justify-between">
             <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Upcoming Bills</div>
@@ -218,10 +233,11 @@ export default function Dashboard() {
             <div className="text-sm text-muted-foreground mt-3">No upcoming bills.</div>
           )}
         </div>
+        )}
       </div>
 
       {/* Spend by category */}
-      {bycat.length > 0 && (
+      {show("spending_by_category") && bycat.length > 0 && (
         <div className="glass rounded-3xl p-6">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Spending by category</div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-4">

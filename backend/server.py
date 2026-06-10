@@ -461,6 +461,235 @@ async def create_category(data: CategoryIn, user: dict = Depends(get_current_use
     return doc
 
 
+@api.put("/categories/{cid}")
+async def update_category(cid: str, data: CategoryIn, user: dict = Depends(get_current_user)):
+    res = await db.categories.update_one(
+        {"id": cid, "user_id": user["user_id"]},
+        {"$set": data.model_dump()},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "Not found")
+    return await db.categories.find_one({"id": cid}, {"_id": 0})
+
+
+@api.delete("/categories/{cid}")
+async def delete_category(cid: str, user: dict = Depends(get_current_user)):
+    await db.categories.delete_one({"id": cid, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+# ---------- User Preferences ----------
+class PreferencesIn(BaseModel):
+    dashboard_widgets: Optional[List[str]] = None
+    primary_currency: Optional[str] = None
+
+
+@api.get("/preferences")
+async def get_preferences(user: dict = Depends(get_current_user)):
+    doc = await db.preferences.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not doc:
+        doc = {
+            "user_id": user["user_id"],
+            "dashboard_widgets": ["net_worth", "allocation", "monthly_spending", "runway", "upcoming_bills", "spending_by_category"],
+            "primary_currency": "EUR",
+        }
+    return doc
+
+
+@api.put("/preferences")
+async def update_preferences(data: PreferencesIn, user: dict = Depends(get_current_user)):
+    update = {k: v for k, v in data.model_dump().items() if v is not None}
+    await db.preferences.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": update, "$setOnInsert": {"user_id": user["user_id"]}},
+        upsert=True,
+    )
+    return await db.preferences.find_one({"user_id": user["user_id"]}, {"_id": 0})
+
+
+# ---------- Smart CSV Import ----------
+import csv as _csv
+import io as _io
+
+BANK_FORMATS = {
+    "ABN AMRO": {"date": ["transactiondate", "date"], "desc": ["description", "omschrijving"],
+                 "amount": ["amount", "transactionamount", "bedrag"]},
+    "ING": {"date": ["date", "datum"], "desc": ["description", "name / description", "naam / omschrijving"],
+            "amount": ["amount (eur)", "bedrag (eur)", "amount"]},
+    "Rabobank": {"date": ["date", "datum"], "desc": ["description", "omschrijving-1"],
+                 "amount": ["amount", "bedrag"]},
+    "Generic": {"date": ["date"], "desc": ["description", "memo", "notes"], "amount": ["amount", "value"]},
+}
+
+
+def _norm(s):
+    return (s or "").strip().lower()
+
+
+def detect_bank(headers):
+    h = [_norm(x) for x in headers]
+    if any("ing" in x for x in h) or "name / description" in h:
+        return "ING"
+    if "transactiondate" in h:
+        return "ABN AMRO"
+    if "omschrijving-1" in h:
+        return "Rabobank"
+    return "Generic"
+
+
+def parse_amount(v):
+    if v is None:
+        return 0.0
+    s = str(v).strip().replace("€", "").replace(" ", "")
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
+class CSVImportIn(BaseModel):
+    account_id: str
+    csv_text: str
+    auto_categorize: bool = True
+
+
+@api.post("/transactions/import-csv")
+async def import_csv_smart(data: CSVImportIn, user: dict = Depends(get_current_user)):
+    if not await db.accounts.find_one({"id": data.account_id, "user_id": user["user_id"]}):
+        raise HTTPException(404, "Account not found")
+
+    # try common delimiters
+    text = data.csv_text.strip()
+    delim = ";" if text.count(";") > text.count(",") else ","
+    reader = _csv.DictReader(_io.StringIO(text), delimiter=delim)
+    rows = list(reader)
+    if not rows:
+        raise HTTPException(400, "Empty CSV")
+
+    headers = reader.fieldnames or []
+    bank = detect_bank(headers)
+    fmt = BANK_FORMATS[bank]
+
+    def pick(row, keys):
+        for k in row.keys():
+            if _norm(k) in keys:
+                return row[k]
+        return ""
+
+    docs = []
+    total = 0.0
+    for r in rows:
+        date_v = pick(r, fmt["date"])
+        desc_v = pick(r, fmt["desc"]) or ""
+        amt_v = pick(r, fmt["amount"])
+        # parse date — try several formats
+        d = None
+        for fmt_s in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y%m%d"):
+            try:
+                d = datetime.strptime(date_v.strip()[:10], fmt_s).date().isoformat()
+                break
+            except Exception:
+                pass
+        if not d:
+            continue
+        amt = parse_amount(amt_v)
+        if amt == 0:
+            continue
+        docs.append({
+            "id": str(uuid.uuid4()), "user_id": user["user_id"], "account_id": data.account_id,
+            "date": d, "description": str(desc_v).strip()[:200],
+            "category": "Uncategorized", "amount": amt, "notes": "",
+            "created_at": now_iso(),
+        })
+        total += amt
+
+    if not docs:
+        raise HTTPException(400, "No valid rows found")
+
+    await db.transactions.insert_many(docs)
+    await db.accounts.update_one(
+        {"id": data.account_id, "user_id": user["user_id"]},
+        {"$inc": {"balance": total}},
+    )
+
+    categorized = 0
+    if data.auto_categorize:
+        cats = await db.categories.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+        categorized = await ai_categorize_helper(user["user_id"], cats, [d["id"] for d in docs])
+
+    return {"imported": len(docs), "bank_detected": bank, "categorized": categorized}
+
+
+async def ai_categorize_helper(user_id: str, cats: list, tx_ids: list) -> int:
+    """Use Claude to categorize uncategorized transactions in bulk."""
+    if not EMERGENT_LLM_KEY or not cats:
+        return 0
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+    except Exception:
+        return 0
+
+    txs = await db.transactions.find(
+        {"user_id": user_id, "id": {"$in": tx_ids}, "category": "Uncategorized"},
+        {"_id": 0},
+    ).to_list(1000)
+    if not txs:
+        return 0
+
+    cat_names = [c["name"] for c in cats]
+    # process in batches of 30
+    updated = 0
+    for i in range(0, len(txs), 30):
+        batch = txs[i:i + 30]
+        prompt = (
+            "Categorize each transaction. Output ONLY a JSON array of objects with keys 'id' and 'category'. "
+            f"Available categories: {', '.join(cat_names)}. Use 'Uncategorized' if unsure.\n\n"
+            "Transactions:\n"
+            + "\n".join(f"- id={t['id']} | {t['description']} | amount={t['amount']}" for t in batch)
+        )
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"categorize_{user_id}_{i}",
+            system_message="You are a transaction categorizer. Output only valid JSON, no other text.",
+        ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+        try:
+            reply = await chat.send_message(UserMessage(text=prompt))
+            # extract json array
+            import json
+            import re
+            m = re.search(r"\[.*\]", reply, re.DOTALL)
+            if m:
+                items = json.loads(m.group(0))
+                for it in items:
+                    if it.get("category") and it["category"] in cat_names:
+                        res = await db.transactions.update_one(
+                            {"id": it["id"], "user_id": user_id},
+                            {"$set": {"category": it["category"]}},
+                        )
+                        if res.modified_count:
+                            updated += 1
+        except Exception as e:
+            log.warning(f"AI categorize batch failed: {e}")
+    return updated
+
+
+@api.post("/transactions/ai-categorize")
+async def ai_categorize_all(user: dict = Depends(get_current_user)):
+    """Categorize all 'Uncategorized' transactions for this user."""
+    cats = await db.categories.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    pending = await db.transactions.find(
+        {"user_id": user["user_id"], "category": "Uncategorized"}, {"_id": 0},
+    ).to_list(2000)
+    if not pending:
+        return {"updated": 0, "message": "Nothing to categorize"}
+    updated = await ai_categorize_helper(user["user_id"], cats, [p["id"] for p in pending])
+    return {"updated": updated, "total_pending": len(pending)}
+
+
 # ---------- Budgets ----------
 @api.get("/budgets")
 async def list_budgets(month: str, user: dict = Depends(get_current_user)):
@@ -741,7 +970,7 @@ async def ai_chat(data: AIChatIn, user: dict = Depends(get_current_user)):
         f"Spending by category ({cur_month}): "
         + ", ".join(f"{c['category']}={fmt_eur(c['spent'])}" for c in by_cat[:10])
         + "\n"
-        f"Recent transactions (latest 30):\n"
+        "Recent transactions (latest 30):\n"
         + "\n".join(
             f"- {t['date']} {t['description']} ({t['category']}) {fmt_eur(t['amount'])}"
             for t in recent

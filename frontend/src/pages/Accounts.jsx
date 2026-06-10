@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatEUR } from "@/lib/format";
 import { toast } from "sonner";
-import { Plus, Trash2, Building2, Wallet, TrendingUp, CreditCard } from "lucide-react";
+import { Plus, Trash2, Building2, Wallet, TrendingUp, CreditCard, Upload } from "lucide-react";
 import { apiErr } from "@/lib/format";
+import CSVImportModal from "@/components/atlas/CSVImportModal";
 
 const TYPES = [
   { v: "checking", l: "Checking", icon: Building2 },
@@ -17,6 +18,7 @@ const TYPES = [
 export default function Accounts() {
   const [accounts, setAccounts] = useState([]);
   const [open, setOpen] = useState(false);
+  const [csvOpen, setCsvOpen] = useState(false);
   const [form, setForm] = useState({ name: "", type: "checking", institution: "", balance: 0 });
 
   const load = async () => {
@@ -50,13 +52,23 @@ export default function Accounts() {
           <h1 className="font-display text-3xl font-bold">Accounts</h1>
           <p className="text-sm text-muted-foreground">Bank, cash, and investment accounts.</p>
         </div>
-        <button
-          data-testid="add-account-btn"
-          onClick={() => setOpen(true)}
-          className="px-4 py-2.5 rounded-full bg-foreground text-background font-medium flex items-center gap-2 hover:scale-[1.02] active:scale-[0.98] transition"
-        >
-          <Plus size={16} /> Add account
-        </button>
+        <div className="flex gap-2 flex-wrap">
+          <button
+            data-testid="accounts-csv-btn"
+            onClick={() => setCsvOpen(true)}
+            disabled={accounts.length === 0}
+            className="px-4 py-2.5 rounded-full border border-border font-medium flex items-center gap-2 hover:bg-foreground/5 disabled:opacity-50"
+          >
+            <Upload size={15} /> Import CSV
+          </button>
+          <button
+            data-testid="add-account-btn"
+            onClick={() => setOpen(true)}
+            className="px-4 py-2.5 rounded-full bg-foreground text-background font-medium flex items-center gap-2 hover:scale-[1.02] active:scale-[0.98] transition"
+          >
+            <Plus size={16} /> Add account
+          </button>
+        </div>
       </div>
 
       {accounts.length === 0 ? (
@@ -136,6 +148,8 @@ export default function Accounts() {
           </form>
         </div>
       )}
+
+      <CSVImportModal open={csvOpen} onClose={() => setCsvOpen(false)} accounts={accounts} onDone={load} />
     </div>
   );
 }

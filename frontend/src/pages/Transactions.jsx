@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatEUR, formatDateNL, apiErr } from "@/lib/format";
 import { toast } from "sonner";
-import { Plus, Trash2, Search } from "lucide-react";
+import { Plus, Trash2, Search, Upload, Sparkles } from "lucide-react";
+import CSVImportModal from "@/components/atlas/CSVImportModal";
 
 export default function Transactions() {
   const [txs, setTxs] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [cats, setCats] = useState([]);
   const [open, setOpen] = useState(false);
+  const [csvOpen, setCsvOpen] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [q, setQ] = useState("");
   const [filterCat, setFilterCat] = useState("");
   const [form, setForm] = useState({
@@ -51,6 +54,22 @@ export default function Transactions() {
     load();
   };
 
+  const aiCategorize = async () => {
+    setAiBusy(true);
+    try {
+      const { data } = await api.post("/transactions/ai-categorize");
+      if (data.total_pending === 0) {
+        toast.info("Nothing to categorize");
+      } else {
+        toast.success(`Auto-categorized ${data.updated} of ${data.total_pending}`);
+      }
+      load();
+    } catch (err) { toast.error(apiErr(err)); }
+    finally { setAiBusy(false); }
+  };
+
+  const pendingCount = txs.filter((t) => t.category === "Uncategorized").length;
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -58,14 +77,32 @@ export default function Transactions() {
           <h1 className="font-display text-3xl font-bold">Transactions</h1>
           <p className="text-sm text-muted-foreground">Every euro in & out.</p>
         </div>
-        <button
-          data-testid="add-tx-btn"
-          onClick={() => setOpen(true)}
-          disabled={accounts.length === 0}
-          className="px-4 py-2.5 rounded-full bg-foreground text-background font-medium flex items-center gap-2 disabled:opacity-50"
-        >
-          <Plus size={16} /> Add transaction
-        </button>
+        <div className="flex gap-2 flex-wrap">
+          {pendingCount > 0 && (
+            <button
+              data-testid="ai-categorize-btn"
+              onClick={aiCategorize} disabled={aiBusy}
+              className="px-4 py-2.5 rounded-full border border-border text-sm font-medium flex items-center gap-2 hover:bg-foreground/5 disabled:opacity-50"
+            >
+              <Sparkles size={15} /> {aiBusy ? "Thinking…" : `AI categorize (${pendingCount})`}
+            </button>
+          )}
+          <button
+            data-testid="csv-import-btn"
+            onClick={() => setCsvOpen(true)} disabled={accounts.length === 0}
+            className="px-4 py-2.5 rounded-full border border-border text-sm font-medium flex items-center gap-2 hover:bg-foreground/5 disabled:opacity-50"
+          >
+            <Upload size={15} /> Import CSV
+          </button>
+          <button
+            data-testid="add-tx-btn"
+            onClick={() => setOpen(true)}
+            disabled={accounts.length === 0}
+            className="px-4 py-2.5 rounded-full bg-foreground text-background font-medium flex items-center gap-2 disabled:opacity-50"
+          >
+            <Plus size={16} /> Add transaction
+          </button>
+        </div>
       </div>
 
       <div className="flex gap-3 flex-wrap">
