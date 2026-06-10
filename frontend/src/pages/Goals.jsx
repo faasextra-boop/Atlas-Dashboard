@@ -48,7 +48,7 @@ export default function Goals() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="font-display text-3xl font-bold">Savings Goals</h1>
-          <p className="text-sm text-muted-foreground">Track what you're saving toward.</p>
+          <p className="text-sm text-muted-foreground">Track what you&apos;re saving toward.</p>
         </div>
         <button data-testid="add-goal-btn" onClick={() => setOpen(true)}
           className="px-4 py-2.5 rounded-full bg-foreground text-background font-medium flex items-center gap-2">

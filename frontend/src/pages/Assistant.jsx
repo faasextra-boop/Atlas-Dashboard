@@ -13,7 +13,7 @@ const SUGGESTIONS = [
 
 export default function Assistant() {
   const [messages, setMessages] = useState([
-    { role: "assistant", text: "Hi! I'm Atlas, your finance assistant. Ask me anything about your money." },
+    { id: "welcome", role: "assistant", text: "Hi! I'm Atlas, your finance assistant. Ask me anything about your money." },
   ]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,13 +25,16 @@ export default function Assistant() {
     const text = (txt ?? input).trim();
     if (!text || busy) return;
     setInput("");
-    setMessages((m) => [...m, { role: "user", text }]);
+    const userId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setMessages((m) => [...m, { id: userId, role: "user", text }]);
     setBusy(true);
     try {
       const { data } = await api.post("/ai/chat", { message: text });
-      setMessages((m) => [...m, { role: "assistant", text: data.reply }]);
+      const aId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      setMessages((m) => [...m, { id: aId, role: "assistant", text: data.reply }]);
     } catch (err) {
-      setMessages((m) => [...m, { role: "assistant", text: `Sorry — ${apiErr(err)}` }]);
+      const aId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      setMessages((m) => [...m, { id: aId, role: "assistant", text: `Sorry — ${apiErr(err)}` }]);
     } finally {
       setBusy(false);
     }
@@ -48,7 +51,7 @@ export default function Assistant() {
 
       <div className="flex-1 overflow-y-auto py-6 space-y-4">
         {messages.map((m, i) => (
-          <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+          <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             <div
               className={`max-w-[85%] px-4 py-3 rounded-3xl ${
                 m.role === "user"

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-/* eslint-disable no-unused-vars */
 import { api } from "@/lib/api";
 import { formatEUR, apiErr, formatDateNL } from "@/lib/format";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, AreaChart, Area, XAxis, YAxis, LineChart, Line } from "recharts";
@@ -38,7 +37,7 @@ export default function Investments() {
     setHoldings(h.data);
     if (!form.account_id && invAccs[0]) setForm((f) => ({ ...f, account_id: invAccs[0].id }));
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { load(); }, []);
 
   const loadHistory = async () => {
     if (holdings.length === 0) { setHistory([]); return; }
@@ -46,7 +45,10 @@ export default function Investments() {
     try {
       const { data } = await api.get(`/holdings/history?days=${range}`);
       setHistory(data);
-    } catch { /* silent */ }
+    } catch (err) {
+      console.warn("Holdings history fetch failed:", err);
+      setHistory([]);
+    }
     finally { setHistLoading(false); }
   };
   useEffect(() => { loadHistory(); /* eslint-disable-next-line */ }, [range, holdings.length]);
@@ -73,7 +75,7 @@ export default function Investments() {
       // historical if purchase_date set
       if (form.purchase_date) {
         try {
-          const hist = await api.get(`/holdings/lookup?symbol=${encodeURIComponent(form.symbol)}&date=${form.purchase_date}`);
+          const hist = await api.get(`/holdings/lookup?symbol=${encodeURIComponent(form.symbol)}&date_str=${form.purchase_date}`);
           patch.avg_cost = hist.data.price;
         } catch (e) {
           toast.warning("Could not find historical price — enter avg cost manually");
@@ -226,7 +228,7 @@ export default function Investments() {
               <ResponsiveContainer>
                 <PieChart>
                   <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={50} outerRadius={84} paddingAngle={3}>
-                    {allocation.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    {allocation.map((a, i) => <Cell key={a.name} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
                   <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
@@ -245,7 +247,7 @@ export default function Investments() {
               <ResponsiveContainer>
                 <PieChart>
                   <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={44} outerRadius={74} paddingAngle={4}>
-                    {allocation.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    {allocation.map((a, i) => <Cell key={a.name} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
                   <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />

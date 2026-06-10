@@ -60,7 +60,7 @@ export default function CashFlow() {
               <YAxis hide />
               <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
               <Bar dataKey="v" radius={[12, 12, 0, 0]}>
-                {data.map((d, i) => <Cell key={i} fill={d.c} />)}
+                {data.map((d) => <Cell key={d.name} fill={d.c} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>

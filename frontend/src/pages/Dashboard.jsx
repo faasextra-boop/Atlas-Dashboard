@@ -207,7 +207,7 @@ export default function Dashboard() {
               <ResponsiveContainer>
                 <PieChart>
                   <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={48} outerRadius={78} paddingAngle={4}>
-                    {allocation.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    {allocation.map((a, i) => <Cell key={a.name} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
                   <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />

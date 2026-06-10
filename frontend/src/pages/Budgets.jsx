@@ -39,7 +39,7 @@ export default function Budgets() {
     setTotalInput(t.data?.total ? String(t.data.total) : "");
     setEditing({});
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [month]);
+  useEffect(() => { load(); }, [month]);
 
   const distribute = async () => {
     const total = parseFloat(totalInput);

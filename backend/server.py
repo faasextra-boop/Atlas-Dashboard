@@ -906,15 +906,14 @@ async def delete_goal(gid: str, user: dict = Depends(get_current_user)):
 
 # ---------- Holdings (Investments) ----------
 @api.get("/holdings/lookup")
-async def lookup_price(symbol: str, date: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def lookup_price(symbol: str, date_str: Optional[str] = None, user: dict = Depends(get_current_user)):
     """Fetch latest or historical price for a symbol from Yahoo Finance."""
     sym = symbol.upper().strip()
     async with httpx.AsyncClient(timeout=15, follow_redirects=True) as cx:
         try:
-            if date:
+            if date_str:
                 # historical: get chart for ~7 days around the date and pick closest
-                from datetime import datetime as _dt
-                target = _dt.fromisoformat(date)
+                target = datetime.fromisoformat(date_str)
                 start_ts = int((target - timedelta(days=4)).timestamp())
                 end_ts = int((target + timedelta(days=4)).timestamp())
                 r = await cx.get(
@@ -937,12 +936,12 @@ async def lookup_price(symbol: str, date: Optional[str] = None, user: dict = Dep
             meta = result.get("meta", {})
             name = meta.get("longName") or meta.get("shortName") or sym
             currency = meta.get("currency", "EUR")
-            if date:
+            if date_str:
                 ts_list = result.get("timestamp", [])
                 closes = result.get("indicators", {}).get("quote", [{}])[0].get("close", [])
                 if not ts_list or not closes:
                     raise HTTPException(404, "No historical data")
-                target_ts = _dt.fromisoformat(date).timestamp()
+                target_ts = datetime.fromisoformat(date_str).timestamp()
                 # find closest valid close
                 best = None
                 for t, c in zip(ts_list, closes):
@@ -958,7 +957,7 @@ async def lookup_price(symbol: str, date: Optional[str] = None, user: dict = Dep
                 price = meta.get("regularMarketPrice") or meta.get("previousClose")
                 if price is None:
                     raise HTTPException(404, "No current price")
-            return {"symbol": sym, "name": name, "price": float(price), "currency": currency, "date": date}
+            return {"symbol": sym, "name": name, "price": float(price), "currency": currency, "date": date_str}
         except HTTPException:
             raise
         except Exception as e:
@@ -1295,8 +1294,10 @@ async def spending_by_category(
         match["date"] = {"$regex": f"^{month}"}
     elif date_from or date_to:
         dq = {}
-        if date_from: dq["$gte"] = date_from
-        if date_to: dq["$lte"] = date_to
+        if date_from:
+            dq["$gte"] = date_from
+        if date_to:
+            dq["$lte"] = date_to
         match["date"] = dq
     else:
         match["date"] = {"$regex": f"^{datetime.now(timezone.utc).strftime('%Y-%m')}"}
@@ -1319,8 +1320,10 @@ async def cash_flow(
     q: dict = {"user_id": user["user_id"]}
     if date_from or date_to:
         dq = {}
-        if date_from: dq["$gte"] = date_from
-        if date_to: dq["$lte"] = date_to
+        if date_from:
+            dq["$gte"] = date_from
+        if date_to:
+            dq["$lte"] = date_to
         q["date"] = dq
     else:
         q["date"] = {"$regex": f"^{datetime.now(timezone.utc).strftime('%Y-%m')}"}
