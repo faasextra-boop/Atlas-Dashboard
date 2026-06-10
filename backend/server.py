@@ -121,6 +121,7 @@ class HoldingIn(BaseModel):
     quantity: float
     avg_cost: float = 0.0
     current_price: float = 0.0
+    purchase_date: Optional[str] = None  # YYYY-MM-DD
 
 
 class AIChatIn(BaseModel):
@@ -802,6 +803,67 @@ async def delete_goal(gid: str, user: dict = Depends(get_current_user)):
 
 
 # ---------- Holdings (Investments) ----------
+@api.get("/holdings/lookup")
+async def lookup_price(symbol: str, date: Optional[str] = None, user: dict = Depends(get_current_user)):
+    """Fetch latest or historical price for a symbol from Yahoo Finance."""
+    sym = symbol.upper().strip()
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as cx:
+        try:
+            if date:
+                # historical: get chart for ~7 days around the date and pick closest
+                from datetime import datetime as _dt
+                target = _dt.fromisoformat(date)
+                start_ts = int((target - timedelta(days=4)).timestamp())
+                end_ts = int((target + timedelta(days=4)).timestamp())
+                r = await cx.get(
+                    f"https://query2.finance.yahoo.com/v8/finance/chart/{sym}",
+                    params={"period1": start_ts, "period2": end_ts, "interval": "1d"},
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+            else:
+                r = await cx.get(
+                    f"https://query2.finance.yahoo.com/v8/finance/chart/{sym}",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+            if r.status_code != 200:
+                raise HTTPException(404, f"Symbol {sym} not found")
+            j = r.json()
+            res = j.get("chart", {}).get("result", [])
+            if not res:
+                raise HTTPException(404, "No data")
+            result = res[0]
+            meta = result.get("meta", {})
+            name = meta.get("longName") or meta.get("shortName") or sym
+            currency = meta.get("currency", "EUR")
+            if date:
+                ts_list = result.get("timestamp", [])
+                closes = result.get("indicators", {}).get("quote", [{}])[0].get("close", [])
+                if not ts_list or not closes:
+                    raise HTTPException(404, "No historical data")
+                target_ts = _dt.fromisoformat(date).timestamp()
+                # find closest valid close
+                best = None
+                for t, c in zip(ts_list, closes):
+                    if c is None:
+                        continue
+                    diff = abs(t - target_ts)
+                    if best is None or diff < best[0]:
+                        best = (diff, c, t)
+                if not best:
+                    raise HTTPException(404, "No price near that date")
+                price = best[1]
+            else:
+                price = meta.get("regularMarketPrice") or meta.get("previousClose")
+                if price is None:
+                    raise HTTPException(404, "No current price")
+            return {"symbol": sym, "name": name, "price": float(price), "currency": currency, "date": date}
+        except HTTPException:
+            raise
+        except Exception as e:
+            log.warning(f"Lookup failed for {sym}: {e}")
+            raise HTTPException(500, f"Lookup failed: {e}")
+
+
 @api.get("/holdings")
 async def list_holdings(user: dict = Depends(get_current_user), account_id: Optional[str] = None):
     q = {"user_id": user["user_id"]}
@@ -901,6 +963,78 @@ async def refresh_prices(user: dict = Depends(get_current_user)):
         await recompute_investment_balance(user["user_id"], acc_id)
 
     return {"updated": updated, "failed": failed, "total": len(holdings)}
+
+
+@api.get("/holdings/history")
+async def holdings_history(
+    days: int = 90,
+    user: dict = Depends(get_current_user),
+):
+    """Build portfolio value history (sum of holdings * historical price) over given range."""
+    holdings = await db.holdings.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
+    if not holdings:
+        return []
+
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    start_ts = int(start.timestamp())
+    end_ts = int(end.timestamp())
+    interval = "1d" if days <= 365 else "1wk"
+
+    # cache price series per symbol
+    series = {}
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as cx:
+        for h in holdings:
+            sym = h["symbol"]
+            if sym in series:
+                continue
+            try:
+                r = await cx.get(
+                    f"https://query2.finance.yahoo.com/v8/finance/chart/{sym}",
+                    params={"period1": start_ts, "period2": end_ts, "interval": interval},
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                if r.status_code == 200:
+                    j = r.json()
+                    res = j.get("chart", {}).get("result", [])
+                    if res:
+                        ts_list = res[0].get("timestamp", [])
+                        closes = res[0].get("indicators", {}).get("quote", [{}])[0].get("close", [])
+                        series[sym] = list(zip(ts_list, closes))
+            except Exception as e:
+                log.warning(f"History fetch failed for {sym}: {e}")
+
+    if not series:
+        return []
+
+    # build aligned date list from longest series
+    longest = max(series.values(), key=len)
+    history = []
+    for ts, _ in longest:
+        total = 0.0
+        for h in holdings:
+            s = series.get(h["symbol"], [])
+            # find closest <= ts
+            price = None
+            for t, c in s:
+                if t > ts:
+                    break
+                if c is not None:
+                    price = c
+            # respect purchase_date: only count if owned then
+            pd = h.get("purchase_date")
+            if pd:
+                try:
+                    pd_ts = datetime.fromisoformat(pd).timestamp()
+                    if ts < pd_ts:
+                        continue
+                except Exception:
+                    pass
+            if price is not None:
+                total += price * (h.get("quantity") or 0)
+        d = datetime.fromtimestamp(ts, tz=timezone.utc).date().isoformat()
+        history.append({"date": d, "value": round(total, 2)})
+    return history
 
 
 # ---------- Trips ----------

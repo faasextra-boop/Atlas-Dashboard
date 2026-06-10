@@ -21,6 +21,12 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - Demo seed (Dutch student persona)
 - Light + dark themes with glass morphism
 
+### v1.4 (historical cost basis + UX polish — 2026-02-10)
+- **Historical cost basis for old purchases** — new `purchase_date` field + "Lookup" button that fetches the price on that exact date from Yahoo Finance. Bought VWCE 5 years ago? Set the date → click Lookup → cost basis filled automatically.
+- **Portfolio value chart with date range** — Investments page now shows historical portfolio value (1M/3M/1Y/5Y) computed from holdings × historical prices. Respects each holding's purchase date.
+- **Clear form labels** — every field on the Add Holding modal has a proper label above the input ("Quantity (number of shares)", "Purchase date", etc.) plus inline help. No more guessing.
+- **Friendly budget month picker** — replaced the cramped native `<input type=month>` with `< Juni 2026 >` prev/next + Today button. Localized to Dutch month names.
+
 ### v1.3 (investments + filters + budget UX — 2026-02-10)
 - **Holdings management** — full CRUD for stocks/ETFs (`/api/holdings`): symbol, quantity, avg cost, current price. Account balance auto-recomputes from holdings × price.
 - **Live price refresh** — "Refresh prices" button pulls real-time quotes from Yahoo Finance (free, no API key). Supports EU (.AS, .DE, .L) and US tickers.

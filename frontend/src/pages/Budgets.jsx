@@ -2,7 +2,19 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatEUR, currentMonth, apiErr } from "@/lib/format";
 import { toast } from "sonner";
-import { Check } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight } from "lucide-react";
+
+const MONTH_NAMES_NL = ["januari","februari","maart","april","mei","juni","juli","augustus","september","oktober","november","december"];
+
+function shiftMonth(m, delta) {
+  const [y, mm] = m.split("-").map(Number);
+  const d = new Date(y, mm - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function monthLabel(m) {
+  const [y, mm] = m.split("-").map(Number);
+  return `${MONTH_NAMES_NL[mm - 1].replace(/^./, (c) => c.toUpperCase())} ${y}`;
+}
 
 export default function Budgets() {
   const [month, setMonth] = useState(currentMonth());
@@ -49,11 +61,31 @@ export default function Budgets() {
           <h1 className="font-display text-3xl font-bold">Budgets</h1>
           <p className="text-sm text-muted-foreground">Monthly spending limits per category.</p>
         </div>
-        <input
-          type="month" value={month} onChange={(e) => setMonth(e.target.value)}
-          data-testid="budget-month-input"
-          className="px-4 py-2.5 rounded-full bg-secondary/40 border border-border text-sm"
-        />
+        <div className="flex items-center gap-1 glass rounded-full p-1">
+          <button
+            data-testid="budget-prev-month"
+            onClick={() => setMonth(shiftMonth(month, -1))}
+            className="w-9 h-9 rounded-full hover:bg-foreground/5 flex items-center justify-center"
+            aria-label="Previous month"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <div data-testid="budget-month-label" className="px-3 min-w-[140px] text-center font-medium text-sm tabular">{monthLabel(month)}</div>
+          <button
+            data-testid="budget-next-month"
+            onClick={() => setMonth(shiftMonth(month, 1))}
+            className="w-9 h-9 rounded-full hover:bg-foreground/5 flex items-center justify-center"
+            aria-label="Next month"
+          >
+            <ChevronRight size={16} />
+          </button>
+          {month !== currentMonth() && (
+            <button onClick={() => setMonth(currentMonth())}
+              className="ml-1 px-3 py-1 rounded-full text-xs bg-foreground/10 hover:bg-foreground/20">
+              Today
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Summary bar */}

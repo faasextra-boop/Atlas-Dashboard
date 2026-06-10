@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { formatEUR, apiErr } from "@/lib/format";
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from "recharts";
-import { TrendingUp, RefreshCw, Plus, Trash2, X } from "lucide-react";
+import { formatEUR, apiErr, formatDateNL } from "@/lib/format";
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, AreaChart, Area, XAxis, YAxis } from "recharts";
+import { TrendingUp, RefreshCw, Plus, Trash2, X, Search } from "lucide-react";
 import { toast } from "sonner";
 
 const COLORS = ["#0A84FF", "#30D158", "#BF5AF2", "#FF9F0A", "#FF453A", "#64D2FF"];
+
+const RANGES = [
+  { l: "1M", days: 30 },
+  { l: "3M", days: 90 },
+  { l: "1Y", days: 365 },
+  { l: "5Y", days: 365 * 5 },
+];
 
 export default function Investments() {
   const [accounts, setAccounts] = useState([]);
@@ -13,9 +20,14 @@ export default function Investments() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [range, setRange] = useState(90);
+  const [histLoading, setHistLoading] = useState(false);
   const [form, setForm] = useState({
-    account_id: "", symbol: "", name: "", quantity: 1, avg_cost: 0, current_price: 0,
+    account_id: "", symbol: "", name: "",
+    quantity: "", avg_cost: "", current_price: "", purchase_date: "",
   });
+  const [lookingUp, setLookingUp] = useState(false);
 
   const load = async () => {
     const [a, h] = await Promise.all([api.get("/accounts"), api.get("/holdings")]);
@@ -26,35 +38,71 @@ export default function Investments() {
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
 
+  const loadHistory = async () => {
+    if (holdings.length === 0) { setHistory([]); return; }
+    setHistLoading(true);
+    try {
+      const { data } = await api.get(`/holdings/history?days=${range}`);
+      setHistory(data);
+    } catch { /* silent */ }
+    finally { setHistLoading(false); }
+  };
+  useEffect(() => { loadHistory(); /* eslint-disable-next-line */ }, [range, holdings.length]);
+
   const refresh = async () => {
     setBusy(true);
     try {
       const { data } = await api.post("/holdings/refresh-prices");
-      if (data.updated === 0 && !data.message) {
-        toast.warning(`No prices updated. Failed: ${(data.failed || []).join(", ") || "all"}`);
-      } else if (data.message) toast.info(data.message);
-      else {
-        toast.success(`Refreshed ${data.updated}/${data.total}${data.failed?.length ? ` (failed: ${data.failed.join(", ")})` : ""}`);
-      }
+      if (data.message) toast.info(data.message);
+      else toast.success(`Refreshed ${data.updated}/${data.total}${data.failed?.length ? ` (failed: ${data.failed.join(", ")})` : ""}`);
       load();
     } catch (err) { toast.error(apiErr(err)); }
     finally { setBusy(false); }
   };
 
+  const lookupHistorical = async () => {
+    if (!form.symbol) { toast.warning("Enter a symbol first"); return; }
+    setLookingUp(true);
+    try {
+      // current price
+      const cur = await api.get(`/holdings/lookup?symbol=${encodeURIComponent(form.symbol)}`);
+      const patch = { current_price: cur.data.price };
+      if (cur.data.name && !form.name) patch.name = cur.data.name;
+      // historical if purchase_date set
+      if (form.purchase_date) {
+        try {
+          const hist = await api.get(`/holdings/lookup?symbol=${encodeURIComponent(form.symbol)}&date=${form.purchase_date}`);
+          patch.avg_cost = hist.data.price;
+        } catch (e) {
+          toast.warning("Could not find historical price — enter avg cost manually");
+        }
+      }
+      setForm((f) => ({ ...f, ...patch }));
+      toast.success(form.purchase_date ? "Filled current + purchase price" : "Filled current price");
+    } catch (err) { toast.error(apiErr(err)); }
+    finally { setLookingUp(false); }
+  };
+
   const save = async (e) => {
     e.preventDefault();
+    if (!form.quantity || parseFloat(form.quantity) <= 0) {
+      toast.warning("Enter a valid quantity"); return;
+    }
     const body = {
-      ...form,
+      account_id: form.account_id,
+      symbol: form.symbol,
+      name: form.name,
       quantity: parseFloat(form.quantity) || 0,
       avg_cost: parseFloat(form.avg_cost) || 0,
       current_price: parseFloat(form.current_price) || 0,
+      purchase_date: form.purchase_date || null,
     };
     try {
       if (edit) await api.put(`/holdings/${edit.id}`, body);
       else await api.post("/holdings", body);
       toast.success(edit ? "Updated" : "Holding added");
       setOpen(false); setEdit(null);
-      setForm({ account_id: form.account_id, symbol: "", name: "", quantity: 1, avg_cost: 0, current_price: 0 });
+      setForm({ account_id: form.account_id, symbol: "", name: "", quantity: "", avg_cost: "", current_price: "", purchase_date: "" });
       load();
     } catch (err) { toast.error(apiErr(err)); }
   };
@@ -69,7 +117,8 @@ export default function Investments() {
     setEdit(h);
     setForm({
       account_id: h.account_id, symbol: h.symbol, name: h.name || "",
-      quantity: h.quantity, avg_cost: h.avg_cost, current_price: h.current_price,
+      quantity: String(h.quantity), avg_cost: String(h.avg_cost), current_price: String(h.current_price),
+      purchase_date: h.purchase_date || "",
     });
     setOpen(true);
   };
@@ -82,18 +131,23 @@ export default function Investments() {
   const gain = totalValue - totalCost;
   const gainPct = totalCost > 0 ? (gain / totalCost) * 100 : 0;
 
-  // Pie: group holdings by symbol; if no holdings, show by account
   const allocation = holdings.length
     ? holdings.map((h) => ({ name: h.symbol, value: (h.current_price || 0) * (h.quantity || 0) }))
         .filter((x) => x.value > 0)
     : accounts.map((a) => ({ name: a.name, value: a.balance })).filter((x) => x.value > 0);
+
+  // Range delta
+  const rangeStart = history[0]?.value || 0;
+  const rangeEnd = history[history.length - 1]?.value || 0;
+  const rangeDelta = rangeEnd - rangeStart;
+  const rangeDeltaPct = rangeStart > 0 ? (rangeDelta / rangeStart) * 100 : 0;
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="font-display text-3xl font-bold">Investments</h1>
-          <p className="text-sm text-muted-foreground">Holdings, portfolio value, and live price refresh.</p>
+          <p className="text-sm text-muted-foreground">Holdings with historical cost basis & live prices.</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <button
@@ -116,18 +170,60 @@ export default function Investments() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="glass rounded-3xl p-7 lg:col-span-2">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Portfolio Value</div>
-          <div data-testid="portfolio-value" className="font-display text-4xl md:text-5xl font-bold tabular mt-2">{formatEUR(portfolioValue)}</div>
-          {holdings.length > 0 && (
-            <div className={`text-sm font-medium mt-1 ${gain >= 0 ? "text-[#30D158]" : "text-[#FF453A]"}`}>
-              {gain >= 0 ? "+" : ""}{formatEUR(gain)} ({gain >= 0 ? "+" : ""}{gainPct.toFixed(2)}%) unrealized
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Portfolio Value</div>
+              <div data-testid="portfolio-value" className="font-display text-4xl md:text-5xl font-bold tabular mt-2">{formatEUR(portfolioValue)}</div>
+              {holdings.length > 0 && (
+                <div className={`text-sm font-medium mt-1 ${gain >= 0 ? "text-[#30D158]" : "text-[#FF453A]"}`}>
+                  {gain >= 0 ? "+" : ""}{formatEUR(gain)} ({gain >= 0 ? "+" : ""}{gainPct.toFixed(2)}%) all-time
+                </div>
+              )}
+            </div>
+            <div className="flex gap-1 p-1 bg-foreground/5 rounded-full">
+              {RANGES.map((r) => (
+                <button key={r.l} onClick={() => setRange(r.days)}
+                  data-testid={`range-${r.l}`}
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition ${range === r.days ? "bg-foreground text-background" : "hover:bg-foreground/10"}`}>
+                  {r.l}
+                </button>
+              ))}
+            </div>
+          </div>
+          {history.length > 0 && (
+            <div className="mt-2 text-xs text-muted-foreground">
+              <span className={`font-medium ${rangeDelta >= 0 ? "text-[#30D158]" : "text-[#FF453A]"}`}>
+                {rangeDelta >= 0 ? "+" : ""}{formatEUR(rangeDelta)} ({rangeDelta >= 0 ? "+" : ""}{rangeDeltaPct.toFixed(2)}%)
+              </span>
+              {" "}in this range
             </div>
           )}
-          {allocation.length > 0 && (
-            <div className="h-64 mt-4">
+          {histLoading ? (
+            <div className="h-64 mt-3 flex items-center justify-center text-sm text-muted-foreground">Loading history…</div>
+          ) : history.length > 0 ? (
+            <div className="h-64 mt-3">
+              <ResponsiveContainer>
+                <AreaChart data={history}>
+                  <defs>
+                    <linearGradient id="pv" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#0A84FF" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="#0A84FF" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <XAxis dataKey="date" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}
+                    interval="preserveStartEnd" minTickGap={50} />
+                  <YAxis hide domain={["dataMin", "dataMax"]} />
+                  <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }}
+                    formatter={(v) => formatEUR(v)} />
+                  <Area dataKey="value" stroke="#0A84FF" strokeWidth={2.5} fill="url(#pv)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          ) : allocation.length > 0 ? (
+            <div className="h-56 mt-3">
               <ResponsiveContainer>
                 <PieChart>
-                  <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={60} outerRadius={100} paddingAngle={3}>
+                  <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={50} outerRadius={84} paddingAngle={3}>
                     {allocation.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
                   <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
@@ -135,32 +231,25 @@ export default function Investments() {
                 </PieChart>
               </ResponsiveContainer>
             </div>
-          )}
+          ) : null}
         </div>
 
         <div className="glass rounded-3xl p-7">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Accounts</div>
-          {accounts.length === 0 ? (
-            <div className="text-sm text-muted-foreground mt-4">
-              Add an investment account in <span className="font-medium">Money</span> first.
-            </div>
+          <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Allocation</div>
+          {allocation.length === 0 ? (
+            <div className="text-sm text-muted-foreground mt-4">Add holdings to see allocation.</div>
           ) : (
-            <ul className="mt-4 space-y-3">
-              {accounts.map((a) => (
-                <li key={a.id} className="flex items-center justify-between">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-foreground/8 flex items-center justify-center shrink-0">
-                      <TrendingUp size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-medium text-sm truncate">{a.name}</div>
-                      <div className="text-xs text-muted-foreground truncate">{a.institution || "Broker"}</div>
-                    </div>
-                  </div>
-                  <div className="font-semibold tabular">{formatEUR(a.balance)}</div>
-                </li>
-              ))}
-            </ul>
+            <div className="h-56 mt-2">
+              <ResponsiveContainer>
+                <PieChart>
+                  <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={44} outerRadius={74} paddingAngle={4}>
+                    {allocation.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                  </Pie>
+                  <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
+                  <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
           )}
         </div>
       </div>
@@ -173,7 +262,7 @@ export default function Investments() {
         </div>
         {holdings.length === 0 ? (
           <div className="text-center py-10 text-sm text-muted-foreground">
-            No holdings yet. Click "Add holding" to add a stock or ETF (e.g. <code>VWCE.AS</code>, <code>AAPL</code>).
+            No holdings yet. Click "Add holding" to add a stock or ETF.
           </div>
         ) : (
           <ul className="divide-y divide-border/60">
@@ -182,7 +271,6 @@ export default function Investments() {
               const cost = (h.avg_cost || 0) * (h.quantity || 0);
               const g = value - cost;
               const gPct = cost > 0 ? (g / cost) * 100 : 0;
-              const acc = accounts.find((a) => a.id === h.account_id);
               return (
                 <li
                   key={h.id}
@@ -192,9 +280,12 @@ export default function Investments() {
                 >
                   <div className="col-span-3">
                     <div className="font-semibold">{h.symbol}</div>
-                    <div className="text-xs text-muted-foreground truncate">{h.name || acc?.name || "—"}</div>
+                    <div className="text-xs text-muted-foreground truncate">{h.name || "—"}</div>
+                    {h.purchase_date && (
+                      <div className="text-[10px] text-muted-foreground mt-0.5">Since {formatDateNL(h.purchase_date)}</div>
+                    )}
                   </div>
-                  <div className="col-span-2 text-sm tabular">{h.quantity}</div>
+                  <div className="col-span-2 text-sm tabular">{h.quantity} <span className="text-xs text-muted-foreground">shares</span></div>
                   <div className="col-span-2 text-sm tabular text-muted-foreground">
                     @ {formatEUR(h.current_price || 0)}
                   </div>
@@ -217,41 +308,80 @@ export default function Investments() {
 
       {open && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
-          <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-md space-y-3">
+          <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="glass rounded-3xl p-7 w-full max-w-lg space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-2xl font-bold">{edit ? "Edit holding" : "New holding"}</h2>
-              <button type="button" onClick={() => setOpen(false)}><X size={16} /></button>
+              <h2 className="font-display text-2xl font-bold">{edit ? "Edit holding" : "Add holding"}</h2>
+              <button type="button" onClick={() => setOpen(false)} className="p-1.5"><X size={16} /></button>
             </div>
-            <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
+
+            <div>
+              <Label>Broker account</Label>
+              <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required>
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+              <Help>Which broker is this in? (You can rename "DEGIRO Portfolio" by deleting it on the Money page and adding your own.)</Help>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-1">
+                <Label>Symbol</Label>
+                <input data-testid="holding-symbol-input" placeholder="VWCE.AS"
+                  value={form.symbol} onChange={(e) => setForm({ ...form, symbol: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+              </div>
+              <div className="col-span-2">
+                <Label>Name (optional)</Label>
+                <div className="flex gap-2">
+                  <input placeholder="Auto-filled on lookup" value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    className="flex-1 px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+                  <button type="button" onClick={lookupHistorical} disabled={lookingUp || !form.symbol}
+                    data-testid="lookup-price-btn"
+                    className="px-3 py-3 rounded-xl border border-border text-sm flex items-center gap-1 hover:bg-foreground/5 disabled:opacity-50 shrink-0">
+                    <Search size={14} /> {lookingUp ? "…" : "Lookup"}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <Help>Use Yahoo Finance tickers. EU ETFs end in <code>.AS</code> (Amsterdam), <code>.DE</code> (Xetra), <code>.L</code> (London). US stocks use plain tickers (<code>AAPL</code>). <strong>Tap Lookup</strong> to auto-fill the name and current price.</Help>
+
+            <div>
+              <Label>Quantity (number of shares)</Label>
+              <input data-testid="holding-qty-input" type="number" step="any" placeholder="e.g. 10"
+                value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
+            </div>
+
+            <div>
+              <Label>Purchase date (optional — for accurate cost basis)</Label>
+              <input type="date" value={form.purchase_date}
+                onChange={(e) => setForm({ ...form, purchase_date: e.target.value })}
+                data-testid="holding-date-input"
+                max={new Date().toISOString().slice(0, 10)}
+                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+              <Help>If you bought 5 years ago, set the date here and click Lookup — we'll fetch the historical price automatically.</Help>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
-              <input data-testid="holding-symbol-input" placeholder="Symbol (e.g. VWCE.AS)"
-                value={form.symbol} onChange={(e) => setForm({ ...form, symbol: e.target.value })}
-                className="px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-              <input placeholder="Name (optional)" value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+              <div>
+                <Label>Avg cost per share (€)</Label>
+                <input type="number" step="0.01" placeholder="What you paid"
+                  value={form.avg_cost} onChange={(e) => setForm({ ...form, avg_cost: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+              </div>
+              <div>
+                <Label>Current price (€)</Label>
+                <input data-testid="holding-price-input" type="number" step="0.01" placeholder="Today's price"
+                  value={form.current_price} onChange={(e) => setForm({ ...form, current_price: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
+              </div>
             </div>
-            <input data-testid="holding-qty-input" type="number" step="any" placeholder="Quantity"
-              value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required />
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" step="0.01" placeholder="Avg cost per share"
-                value={form.avg_cost} onChange={(e) => setForm({ ...form, avg_cost: e.target.value })}
-                className="px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
-              <input data-testid="holding-price-input" type="number" step="0.01" placeholder="Current price"
-                value={form.current_price} onChange={(e) => setForm({ ...form, current_price: e.target.value })}
-                className="px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
-            </div>
-            <div className="text-xs text-muted-foreground">
-              Use Yahoo Finance symbols. EU ETFs end in <code>.AS</code> (Amsterdam), <code>.DE</code> (Xetra), <code>.L</code> (London). US stocks use plain ticker (e.g. <code>AAPL</code>).
-            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setOpen(false)} className="px-4 py-2.5 rounded-full hover:bg-foreground/5">Cancel</button>
               <button data-testid="save-holding-btn" type="submit" className="px-5 py-2.5 rounded-full bg-foreground text-background font-medium">
-                {edit ? "Save" : "Add"}
+                {edit ? "Save" : "Add holding"}
               </button>
             </div>
           </form>
@@ -259,4 +389,11 @@ export default function Investments() {
       )}
     </div>
   );
+}
+
+function Label({ children }) {
+  return <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground mb-1.5 font-semibold">{children}</div>;
+}
+function Help({ children }) {
+  return <div className="text-xs text-muted-foreground mt-1.5 leading-relaxed">{children}</div>;
 }
