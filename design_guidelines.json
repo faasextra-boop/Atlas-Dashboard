@@ -1,0 +1,124 @@
+{
+  "project_name": "Atlas Finance",
+  "domain": "Personal Finance Web Application",
+  "target_audience": "College student living in the Netherlands",
+  "theme_archetype": "Archetype 4 (Swiss & High-Contrast) + Liquid Glassmorphism (Apple-style 2026)",
+  "formatting": {
+    "currency": "EUR",
+    "currency_symbol": "€",
+    "locale": "nl-NL",
+    "date_format": "dd-MM-yyyy"
+  },
+  "typography": {
+    "primary_heading_font": "Outfit",
+    "secondary_body_font": "Manrope",
+    "heading_classes": "font-sans tracking-tight leading-none",
+    "body_classes": "font-sans tracking-normal leading-relaxed",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-semibold",
+      "h2": "text-2xl sm:text-3xl font-semibold",
+      "h3": "text-xl sm:text-2xl font-medium",
+      "h4": "text-lg sm:text-xl font-medium",
+      "body": "text-base",
+      "small_labels": "text-xs tracking-[0.2em] uppercase font-bold"
+    },
+    "instruction": "Do not use Inter, Roboto, or Space Grotesk. Load Outfit and Manrope from Google Fonts."
+  },
+  "colors": {
+    "light": {
+      "background": "#F5F5F7",
+      "foreground": "#1D1D1F",
+      "surface": "rgba(255, 255, 255, 0.7)",
+      "border": "rgba(0, 0, 0, 0.08)",
+      "primary": "#000000",
+      "primary_foreground": "#FFFFFF",
+      "success": "#34C759",
+      "warning": "#FF9500",
+      "error": "#FF3B30",
+      "info": "#007AFF",
+      "muted": "#86868B"
+    },
+    "dark": {
+      "background": "#000000",
+      "foreground": "#F5F5F7",
+      "surface": "rgba(28, 28, 30, 0.6)",
+      "border": "rgba(255, 255, 255, 0.12)",
+      "primary": "#FFFFFF",
+      "primary_foreground": "#000000",
+      "success": "#32D74B",
+      "warning": "#FF9F0A",
+      "error": "#FF453A",
+      "info": "#0A84FF",
+      "muted": "#98989D"
+    }
+  },
+  "spacing_and_layout": {
+    "philosophy": "Generous spacing, nested border radii, and optical alignment. Dense 'Control Room' grids for dashboard panels.",
+    "container_padding": "p-6 md:p-8",
+    "gap": "gap-6 md:gap-8",
+    "border_radius": {
+      "outer_card": "rounded-3xl",
+      "inner_element": "rounded-xl",
+      "button": "rounded-full"
+    },
+    "grid_patterns": {
+      "dashboard_base": "grid-cols-1 md:grid-cols-3 lg:grid-cols-4",
+      "hero_widget": "col-span-full md:col-span-2 lg:col-span-3 row-span-2",
+      "summary_widget": "col-span-1"
+    }
+  },
+  "components": {
+    "surface_strategy": "Liquid Glassmorphism",
+    "card_classes": "backdrop-blur-2xl bg-white/70 dark:bg-[#1C1C1E]/60 border border-black/5 dark:border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.2)] rounded-3xl p-6",
+    "header_classes": "sticky top-0 z-50 backdrop-blur-3xl bg-white/70 dark:bg-black/60 border-b border-black/5 dark:border-white/10",
+    "buttons": "transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] font-medium rounded-full",
+    "icons": "Use lucide-react or @phosphor-icons/react. Keep stroke-width at 1.5 for a premium Apple-like feel."
+  },
+  "data_visualization": {
+    "style": "Minimalist, high-contrast. Avoid heavy grid lines.",
+    "charts": {
+      "net_worth": "Smooth Area chart. Gradient fill from Info Color to transparent. Hide X/Y axis lines, keep only labels.",
+      "asset_allocation": "Donut chart (Pie chart with inner radius). Generous padding between slices.",
+      "budget_bars": "Horizontal progress bars. Color coded (Green = under, Yellow = near limit, Red = over limit). Rounded fully."
+    }
+  },
+  "accessibility_and_testing": {
+    "contrast": "Ensure text contrast meets WCAG AA standards. Always explicitly set text color on hover.",
+    "data_testid": "MANDATORY on all interactive elements (buttons, inputs, links, tabs) and key metric displays (e.g., data-testid='net-worth-value')."
+  },
+  "media": {
+    "images": {
+      "login_background_primary": {
+        "url": "https://images.pexels.com/photos/12081339/pexels-photo-12081339.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1080&w=1920",
+        "description": "Modern Amsterdam architecture to establish local Dutch context and premium feel."
+      },
+      "login_background_secondary": {
+        "url": "https://images.pexels.com/photos/7135037/pexels-photo-7135037.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1080&w=1920",
+        "description": "Abstract dynamic gradient for dark mode or alternative sleek tech vibe."
+      }
+    }
+  },
+  "routes_and_features": {
+    "/dashboard": "Net Worth card, Assets donut chart, Monthly Spending summary, Upcoming Bills, Cash Runway.",
+    "/accounts": "Manual entry for Bank, Cash, Investments. List view of connected institutions.",
+    "/transactions": "Data table with category, amount, date. Search/filter sidebar.",
+    "/budgets": "Per-category budget vs actual with horizontal progress bars.",
+    "/recurring": "Upcoming bills timeline or list with due dates.",
+    "/investments": "Portfolio value, holdings list, asset allocation, performance graph.",
+    "/cash-flow": "Income vs expenses bar chart, savings rate metric.",
+    "/goals": "Savings goals with target, current, progress ring, ETA.",
+    "/travel": "Trip specific budgeting, destination, dates.",
+    "/ai-assistant": "Chat interface with Liquid Glass message bubbles.",
+    "/settings": "Profile, currency, notifications toggles.",
+    "/auth": "Login/Signup with email/password and Google OAuth, using the login_background images."
+  },
+  "instructions_to_main_agent": [
+    "Use standard HTML + Tailwind for complex asymmetrical/glass layouts.",
+    "Use Shadcn components for complex interactions (Dialogs, Select, Dropdowns, DatePicker) but heavily customize their styling to match the Liquid Glass theme (remove standard borders/backgrounds, add backdrop-blur).",
+    "Format all currency as EUR (€) using nl-NL locale (e.g. € 1.234,56).",
+    "Do not use Inter, Roboto, or Space Grotesk. Use Outfit and Manrope.",
+    "Ensure the application supports both Light and Dark modes seamlessly.",
+    "Use Recharts or Shadcn Charts for data visualization. Remove default grids for a cleaner look.",
+    "Remember to add data-testid attributes to all interactive and data-bearing elements."
+  ]
+}
