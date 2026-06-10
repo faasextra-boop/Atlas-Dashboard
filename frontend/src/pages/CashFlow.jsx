@@ -58,7 +58,7 @@ export default function CashFlow() {
             <BarChart data={data}>
               <XAxis dataKey="name" tick={{ fontSize: 12 }} axisLine={false} tickLine={false} />
               <YAxis hide />
-              <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
+              <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{background:"hsl(var(--card))",border:"1px solid hsl(var(--border))",borderRadius:12}} />
               <Bar dataKey="v" radius={[12, 12, 0, 0]}>
                 {data.map((d) => <Cell key={d.name} fill={d.c} />)}
               </Bar>

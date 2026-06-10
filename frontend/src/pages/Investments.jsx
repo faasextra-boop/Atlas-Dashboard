@@ -7,6 +7,10 @@ import { toast } from "sonner";
 
 const COLORS = ["#0A84FF", "#30D158", "#BF5AF2", "#FF9F0A", "#FF453A", "#64D2FF"];
 
+const TOOLTIP_STYLE = { background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 };
+const PV_GRADIENT_AREA = { fontSize: 10 };
+const RANGE_TABS_5 = [{l:"1M",d:30},{l:"3M",d:90},{l:"6M",d:180},{l:"1Y",d:365},{l:"5Y",d:365*5}];
+
 const RANGES = [
   { l: "1M", days: 30 },
   { l: "3M", days: 90 },
@@ -217,7 +221,7 @@ export default function Investments() {
                   <XAxis dataKey="date" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}
                     interval="preserveStartEnd" minTickGap={50} />
                   <YAxis hide domain={["dataMin", "dataMax"]} />
-                  <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }}
+                  <Tooltip contentStyle={TOOLTIP_STYLE}
                     formatter={(v) => formatEUR(v)} />
                   <Area dataKey="value" stroke="#0A84FF" strokeWidth={2.5} fill="url(#pv)" />
                 </AreaChart>
@@ -230,7 +234,7 @@ export default function Investments() {
                   <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={50} outerRadius={84} paddingAngle={3}>
                     {allocation.map((a, i) => <Cell key={a.name} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
-                  <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
+                  <Tooltip formatter={(v) => formatEUR(v)} contentStyle={TOOLTIP_STYLE} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
                 </PieChart>
               </ResponsiveContainer>
@@ -249,7 +253,7 @@ export default function Investments() {
                   <Pie data={allocation} dataKey="value" nameKey="name" innerRadius={44} outerRadius={74} paddingAngle={4}>
                     {allocation.map((a, i) => <Cell key={a.name} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
-                  <Tooltip formatter={(v) => formatEUR(v)} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }} />
+                  <Tooltip formatter={(v) => formatEUR(v)} contentStyle={TOOLTIP_STYLE} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
                 </PieChart>
               </ResponsiveContainer>
@@ -465,7 +469,7 @@ function HoldingDetail({ holding, onClose, onEdit }) {
                   interval="preserveStartEnd" minTickGap={60} />
                 <YAxis hide domain={["dataMin", "dataMax"]} />
                 <Tooltip
-                  contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12 }}
+                  contentStyle={TOOLTIP_STYLE}
                   formatter={(v, n) => n === "price" ? formatEUR(v) : formatEUR(v)}
                   labelFormatter={(l) => l}
                 />

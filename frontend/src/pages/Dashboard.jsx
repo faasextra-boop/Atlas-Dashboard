@@ -18,6 +18,9 @@ import "react-resizable/css/styles.css";
 
 const RGL = WidthProvider(Responsive);
 const COLORS = ["#0A84FF", "#30D158", "#BF5AF2", "#FF9F0A", "#FF453A", "#64D2FF"];
+const RGL_BREAKPOINTS = { lg: 1200, md: 768, sm: 0 };
+const RGL_COLS = { lg: 12, md: 8, sm: 4 };
+const RGL_MARGIN = [16, 16];
 
 // All available widgets
 const WIDGETS = [
@@ -193,14 +196,14 @@ export default function Dashboard() {
       <RGL
         className={editMode ? "ring-1 ring-dashed ring-border rounded-3xl" : ""}
         layouts={{ lg: layout, md: layout, sm: layout }}
-        breakpoints={{ lg: 1200, md: 768, sm: 0 }}
-        cols={{ lg: 12, md: 8, sm: 4 }}
+        breakpoints={RGL_BREAKPOINTS}
+        cols={RGL_COLS}
         rowHeight={48}
         onLayoutChange={onLayoutChange}
         isDraggable={editMode}
         isResizable={editMode}
         compactType="vertical"
-        margin={[16, 16]}
+        margin={RGL_MARGIN}
         draggableHandle=".widget-drag"
       >
         {widgets.map((k) => (
@@ -443,7 +446,7 @@ function WidgetBody({ k, summary, history, bycat, recent, goals, allocation, ins
       <>
         <div className="flex items-center justify-between">
           <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground flex items-center gap-1">
-            <Sparkles size={11} /> Today's insight
+            <Sparkles size={11} /> Today&apos;s insight
           </div>
           <button onClick={askInsight} disabled={insightBusy}
             data-testid="ai-insight-btn"
