@@ -145,20 +145,20 @@ def create_access_token(user_id: str, email: str) -> str:
     payload = {
         "sub": user_id,
         "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+        "exp": datetime.now(timezone.utc) + timedelta(hours=24),
         "type": "access",
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
 
 
 def set_auth_cookie(response: Response, token: str):
+    # Session cookie: no max_age / expires → cleared when browser closes
     response.set_cookie(
         key="access_token",
         value=token,
         httponly=True,
         secure=True,
         samesite="none",
-        max_age=7 * 24 * 3600,
         path="/",
     )
 
@@ -331,7 +331,6 @@ async def google_session(request: Request, response: Response):
         httponly=True,
         secure=True,
         samesite="none",
-        max_age=7 * 24 * 3600,
         path="/",
     )
     return {
