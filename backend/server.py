@@ -1156,13 +1156,17 @@ async def holdings_history(
 @api.get("/trips")
 async def list_trips(user: dict = Depends(get_current_user)):
     trips = await db.trips.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(1000)
-    # compute spent
+    trip_ids = [t["id"] for t in trips]
+    spent_by_trip: dict = {}
+    if trip_ids:
+        pipeline = [
+            {"$match": {"user_id": user["user_id"], "trip_id": {"$in": trip_ids}}},
+            {"$group": {"_id": "$trip_id", "spent": {"$sum": "$amount"}}},
+        ]
+        async for row in db.transactions.aggregate(pipeline):
+            spent_by_trip[row["_id"]] = abs(row.get("spent", 0))
     for t in trips:
-        agg = await db.transactions.aggregate([
-            {"$match": {"user_id": user["user_id"], "trip_id": t["id"]}},
-            {"$group": {"_id": None, "spent": {"$sum": "$amount"}}},
-        ]).to_list(1)
-        t["spent"] = abs(agg[0]["spent"]) if agg else 0.0
+        t["spent"] = spent_by_trip.get(t["id"], 0.0)
     return trips
 
 
