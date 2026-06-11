@@ -8,6 +8,17 @@ import {
   CheckCircle2, Circle, ExternalLink, LogIn,
 } from "lucide-react";
 
+const GOOGLE_COLORS = {
+  "1": "#a4bdfc", "2": "#7ae7bf", "3": "#dbadff", "4": "#ff887c",
+  "5": "#fbd75b", "6": "#ffb878", "7": "#46d6db", "8": "#e1e1e1",
+  "9": "#5484ed", "10": "#51b749", "11": "#dc2127",
+};
+const DEFAULT_EVENT_COLOR = "#0A84FF";
+
+function colorOf(ev) {
+  return GOOGLE_COLORS[ev.colorId] || DEFAULT_EVENT_COLOR;
+}
+
 const MONTHS_NL = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
 const DAYS_NL = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"];
 
@@ -270,6 +281,7 @@ function parseEvent(ev) {
     start: isAllDay ? ev.start.date : ev.start.dateTime,
     end: isAllDay ? ev.end.date : ev.end.dateTime,
     all_day: isAllDay,
+    color_id: ev.colorId || null,
   };
 }
 
@@ -280,6 +292,7 @@ function EventModal({ ev, onClose, onSaved }) {
     all_day: !!ev.all_day,
     start: toLocalInput(ev.start, ev.all_day),
     end: toLocalInput(ev.end || ev.start, ev.all_day),
+    color_id: ev.color_id || null,
   });
   const [busy, setBusy] = useState(false);
   const isEdit = !!ev.id;
@@ -294,6 +307,7 @@ function EventModal({ ev, onClose, onSaved }) {
         all_day: form.all_day,
         start: form.all_day ? form.start.slice(0, 10) : new Date(form.start).toISOString(),
         end: form.all_day ? form.end.slice(0, 10) : new Date(form.end).toISOString(),
+        color_id: form.color_id || null,
       };
       if (isEdit) {
         await api.put(`/calendar/events/${ev.id}`, body);
@@ -352,6 +366,19 @@ function EventModal({ ev, onClose, onSaved }) {
           <textarea value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             rows={3} className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border resize-none" />
+        </Field>
+        <Field label="Color">
+          <div className="flex gap-1.5 flex-wrap">
+            <button type="button" onClick={() => setForm({ ...form, color_id: null })}
+              className={`w-7 h-7 rounded-full ring-offset-2 transition ${!form.color_id ? "ring-2 ring-foreground" : ""}`}
+              style={{ background: DEFAULT_EVENT_COLOR }} title="Default" />
+            {Object.entries(GOOGLE_COLORS).map(([id, col]) => (
+              <button key={id} type="button" onClick={() => setForm({ ...form, color_id: id })}
+                data-testid={`event-color-${id}`}
+                className={`w-7 h-7 rounded-full ring-offset-2 transition ${form.color_id === id ? "ring-2 ring-foreground" : ""}`}
+                style={{ background: col }} title={`Color ${id}`} />
+            ))}
+          </div>
         </Field>
         <div className="flex justify-between gap-2 pt-2">
           {isEdit ? (

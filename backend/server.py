@@ -1838,10 +1838,13 @@ class CalendarEventIn(BaseModel):
     end: Optional[str] = None
     description: Optional[str] = ""
     all_day: bool = False
+    color_id: Optional[str] = None
 
 
 def _build_event_body(data: CalendarEventIn):
     body = {"summary": data.title, "description": data.description or ""}
+    if data.color_id:
+        body["colorId"] = data.color_id
     if data.all_day:
         body["start"] = {"date": data.start[:10]}
         body["end"] = {"date": (data.end or data.start)[:10]}
