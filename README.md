@@ -1,92 +1,169 @@
 # Atlas Finance
 
-Personal finance dashboard built with **React + FastAPI + MongoDB**, deployed on **Netlify + Render + MongoDB Atlas**.
+A modern personal-finance dashboard built with **React + FastAPI + MongoDB**, designed for a college student living in the Netherlands. Multi-currency, secure, mobile-friendly, with an AI assistant powered by Claude.
 
-Features:
-- Email/password + Google OAuth login (with secure JWT cookies)
-- Accounts, transactions, budgets (top-down + per category), recurring bills, savings goals, travel
-- Investments with live Yahoo Finance prices + per-stock charts + historical cost basis
-- Customizable, drag-and-drop dashboard with 10 widget types
-- AI assistant (Claude Sonnet 4.5) with context on your real data
-- Google Calendar two-way sync + local to-do list (Plan page)
-- Multi-currency (19 currencies, locale-aware formatting)
-- CSV import with auto-detect (ABN AMRO / ING / Rabobank / Generic) + AI auto-categorization
-- Receipt photo upload per transaction
+## Features
+
+- **Email/password + Google OAuth login** with strict re-login policy (JWT in `sessionStorage`, cleared on browser close, plus 20-min idle auto-logout)
+- **Accounts** (cash, current, savings, credit, investment, etc.), **transactions**, **budgets** (top-down + per category), **recurring bills**, **savings goals**, **travel expenses**
+- **Investments** with live Yahoo Finance prices, per-stock charts, historical cost basis
+- **Customizable, drag-and-drop dashboard** with 10 widget types (react-grid-layout)
+- **AI assistant (Claude Sonnet 4.5)** with full context on your real data
+- **Plan page**: Google Calendar two-way sync (multi-calendar, color-coded) + local to-do list
+- **Recurring bills calendar** with one-click "Sync month to Google Calendar"
+- **Reports page**: monthly/annual reports with CSV + PDF export (reportlab)
+- **Subtle in-app notifications** (bell icon): bills due, budgets exceeded, large transactions
+- **Multi-currency** (19 currencies, locale-aware formatting)
+- **CSV import** with auto-detect (ABN AMRO / ING / Rabobank / Generic) + AI auto-categorization + per-import bank-account selection
+- **Receipt photo upload** per transaction
 - Light + dark theme
 
-## 1. Prerequisites
+## 1. Push this project to GitHub
 
-- A **MongoDB Atlas** cluster (free tier: https://cloud.mongodb.com/)
-- A **Google Cloud OAuth Client** with Calendar API enabled
-- An **Emergent LLM key** for Claude (or replace with direct Anthropic SDK)
+You have two easy options inside Emergent:
 
-## 2. Local development
+1. **Easiest — built in:** click the **"Save to GitHub"** button in the chat input at the bottom of the Emergent UI. It pushes the entire `/app` folder to a new (or existing) repo of your choice. Recommended.
+2. **Manual:** download the project from Emergent (Files → Download), `cd` into it locally, then:
+    ```bash
+    git init
+    git add .
+    git commit -m "Initial commit"
+    git branch -M main
+    git remote add origin https://github.com/<your-user>/atlas-finance.git
+    git push -u origin main
+    ```
+   The repo already contains a `.gitignore` that excludes `.env`, `node_modules`, build artefacts and the memory folder.
+
+> Sanity check before pushing: `git status` should never list `backend/.env` or `frontend/.env`. They are ignored.
+
+---
+
+## 2. Prerequisites (free tiers are enough)
+
+You'll need accounts at:
+
+| Service | What for | Free? |
+|---|---|---|
+| **MongoDB Atlas** — https://cloud.mongodb.com | Database | Yes (M0 shared) |
+| **Render** — https://dashboard.render.com | Backend host | Yes |
+| **Netlify** — https://app.netlify.com | Frontend host | Yes |
+| **Google Cloud** — https://console.cloud.google.com | OAuth + Calendar API | Yes |
+| **Emergent LLM Key** | Claude AI assistant | Already in your Emergent account |
+
+---
+
+## 3. Set up MongoDB Atlas (5 min)
+
+1. Create a free **M0 cluster** (any region close to Frankfurt — e.g. Ireland).
+2. **Database Access** → Add a user (password auth). Save the username + password.
+3. **Network Access** → Add IP `0.0.0.0/0` (Allow from anywhere — easiest; you can lock it later).
+4. **Database → Connect → Drivers** → copy the connection string. It looks like:
+    ```
+    mongodb+srv://<user>:<password>@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority
+    ```
+
+---
+
+## 4. Deploy the backend → Render (10 min)
+
+1. https://dashboard.render.com → **New → Blueprint** → choose your GitHub repo.
+2. Render automatically reads `render.yaml` and proposes the `atlas-finance-api` service (Docker, Frankfurt region, free plan).
+3. It will prompt you for the **secrets that are not synced** — fill in:
+    - `MONGO_URL` → the Atlas connection string from step 3
+    - `CORS_ORIGINS` → leave as `https://placeholder` for now (we'll fix after Netlify deploys)
+    - `FRONTEND_URL` → same placeholder for now
+    - `EMERGENT_LLM_KEY` → grab from Emergent Profile → Universal Key
+    - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` → see step 6
+    - `JWT_SECRET` → auto-generated by Render
+4. Click **Apply**. Wait ~3-5 min for the first build.
+5. When it's live, copy the URL — it looks like `https://atlas-finance-api.onrender.com`. Visit `/api/` and you should see `{"ok": true}`.
+
+> 💤 Render's free tier sleeps after 15 min of inactivity → the first request after a sleep takes ~30 s. Upgrade to Starter ($7/mo) for always-on. Cold starts don't break anything; they just feel slow once.
+
+---
+
+## 5. Deploy the frontend → Netlify (5 min)
+
+1. https://app.netlify.com → **Add new site → Import from Git** → choose the same repo.
+2. Netlify auto-reads `netlify.toml` (build dir = `frontend`, command `yarn install && yarn build`). No manual config needed.
+3. **Site settings → Environment variables** → add:
+    - `REACT_APP_BACKEND_URL` = the Render URL from step 4 (e.g. `https://atlas-finance-api.onrender.com`)
+4. **Deploys → Trigger deploy → Deploy site**. Wait ~2 min.
+5. When it's live, you get a URL like `https://atlas-finance.netlify.app`. (You can rename it under **Domain management → Options → Edit site name**.)
+
+---
+
+## 6. Set up Google OAuth (5 min)
+
+1. https://console.cloud.google.com → create a project (or use existing).
+2. **APIs & Services → Library** → enable **Google Calendar API**.
+3. **OAuth consent screen** → External → fill app name, your email. Add yourself as a test user.
+4. **Credentials → Create credentials → OAuth client ID → Web application**.
+    - **Authorized JavaScript origins**: `https://<your-site>.netlify.app`
+    - **Authorized redirect URIs**: `https://<your-api>.onrender.com/api/oauth/calendar/callback`
+5. Save **Client ID** and **Client secret** → paste them into Render's env vars (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`). Render will redeploy automatically.
+
+---
+
+## 7. Wire everything together
+
+Now that you have the real Netlify URL, go back to **Render → atlas-finance-api → Environment** and set:
+
+- `CORS_ORIGINS` = `https://<your-site>.netlify.app`
+- `FRONTEND_URL` = `https://<your-site>.netlify.app`
+
+Save → Render redeploys. After ~1 min, visit your Netlify URL — sign up → start using Atlas Finance.
+
+> Optional sanity check: `POST /api/seed/demo` (after logging in) loads a realistic Dutch student profile if you want to play with sample data.
+
+---
+
+## 8. Local development
 
 ```bash
 # Backend
 cd backend
-cp .env.example .env   # fill in real values
+cp .env.example .env       # fill in real values, point MONGO_URL at Atlas or local Mongo
 pip install -r requirements.txt
 uvicorn server:app --host 0.0.0.0 --port 8001 --reload
 
-# Frontend (separate terminal)
+# Frontend (new terminal)
 cd frontend
-cp .env.example .env   # set REACT_APP_BACKEND_URL=http://localhost:8001
+cp .env.example .env       # set REACT_APP_BACKEND_URL=http://localhost:8001
 yarn install
 yarn start
 ```
 
-App runs at http://localhost:3000.
+Open http://localhost:3000.
 
-## 3. Deploy
+---
 
-### Backend → Render
+## 9. Security notes
 
-1. Push this repo to GitHub.
-2. On https://dashboard.render.com → **New → Blueprint** → select your repo. Render reads `render.yaml`.
-3. Set the secrets in Render's dashboard:
-   - `MONGO_URL` (from MongoDB Atlas → Database → Connect → Drivers)
-   - `CORS_ORIGINS` (your Netlify URL, e.g. `https://atlas-finance.netlify.app`)
-   - `FRONTEND_URL` (same as above)
-   - `EMERGENT_LLM_KEY`
-   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
-   - `JWT_SECRET` is auto-generated by Render.
-4. After first deploy, note the URL (e.g. `https://atlas-finance-api.onrender.com`).
-
-### Frontend → Netlify
-
-1. On https://app.netlify.com → **Add new site → Import from Git** → select repo.
-2. Netlify reads `netlify.toml`. No manual config needed.
-3. **Environment variables** → add:
-   - `REACT_APP_BACKEND_URL` = your Render URL from above.
-4. Deploy.
-
-### Google OAuth — update redirect URI
-
-After your Netlify URL is live, go to **Google Cloud Console → Credentials → Your OAuth client**:
-- **Authorised JavaScript origins**: add `https://your-site.netlify.app`
-- **Authorised redirect URIs**: add `https://atlas-finance-api.onrender.com/api/oauth/calendar/callback`
-
-### MongoDB Atlas — allow Render IPs
-
-- In Atlas → Network Access → **Allow access from anywhere** (`0.0.0.0/0`) for simplicity, or add Render's outbound IPs.
-
-## 4. Security notes
-
-- Passwords hashed with bcrypt (cost 12)
-- JWT secret 64-char hex, stored only in backend `.env`
-- Cookies: HttpOnly, Secure, SameSite=None, **session-only** (cleared on browser close)
-- JWT expires server-side after 24h
-- All `/api` routes require authenticated user (cookie or Bearer)
-- Receipt files served only to their owner (ownership check before storage fetch)
+- Passwords hashed with **bcrypt** (cost 12)
+- JWT in **`sessionStorage` only** — automatically cleared when browser/tab closes (strict re-login)
+- 20-minute **idle auto-logout**
+- All `/api` routes require `Authorization: Bearer <token>`
 - CORS strictly limited to `FRONTEND_URL`
-- Object storage uses Emergent's signed bucket (path includes per-user UUID)
-- No secrets in frontend bundle (Google Client Secret stays server-side; only Client ID is public, which is fine per OAuth spec)
+- Receipts uploaded to Emergent's signed object storage, served only to the owner
+- Google Client **Secret** stays server-side (only Client ID is exposed, which is per the OAuth spec)
+- No secrets are ever bundled into the React build
 
-## 5. Test user
+---
 
-After first deploy, create your account via the signup flow on `/login`.
+## 10. Troubleshooting
 
-## 6. License
+| Symptom | Fix |
+|---|---|
+| `Login keeps failing on the live site` | Check `CORS_ORIGINS` in Render matches your Netlify URL exactly (no trailing slash). |
+| `Calendar OAuth callback 400/404` | Make sure the **Authorized redirect URI** in Google Cloud is exactly `https://<api>.onrender.com/api/oauth/calendar/callback`. |
+| `Render backend says "Application failed to respond"` | First request after sleep — wait 30 s. Or visit `/api/` once to wake it. |
+| `AI assistant returns empty/blank` | `EMERGENT_LLM_KEY` is missing or out of credit (Emergent Profile → Universal Key → Add balance). |
+| `Atlas connection refused` | Atlas → Network Access → add `0.0.0.0/0`. |
+| `Frontend builds but page is blank` | `REACT_APP_BACKEND_URL` typo in Netlify env. Must start with `https://`. |
 
-MIT
+---
+
+## 11. License
+
+MIT. Use it, modify it, host it yourself.
