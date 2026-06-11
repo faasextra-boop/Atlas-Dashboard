@@ -16,7 +16,10 @@ const GOOGLE_COLORS = {
 const DEFAULT_EVENT_COLOR = "#0A84FF";
 
 function colorOf(ev) {
-  return GOOGLE_COLORS[ev.colorId] || DEFAULT_EVENT_COLOR;
+  // Priority: event's own colorId override → calendar's own background color → default
+  if (ev.colorId && GOOGLE_COLORS[ev.colorId]) return GOOGLE_COLORS[ev.colorId];
+  if (ev._calendarColor) return ev._calendarColor;
+  return DEFAULT_EVENT_COLOR;
 }
 
 const MONTHS_NL = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
@@ -28,6 +31,11 @@ export default function Plan() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [month, setMonth] = useState(() => new Date());
   const [events, setEvents] = useState([]);
+  const [calendars, setCalendars] = useState([]);
+  const [hiddenCals, setHiddenCals] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("atlas-hidden-cals") || "[]")); }
+    catch { return new Set(); }
+  });
   const [connected, setConnected] = useState(false);
   const [googleEmail, setGoogleEmail] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -49,10 +57,17 @@ export default function Plan() {
   useEffect(() => { localStorage.setItem(TODO_KEY, JSON.stringify(todos)); }, [todos]);
 
   useEffect(() => {
+    localStorage.setItem("atlas-hidden-cals", JSON.stringify([...hiddenCals]));
+  }, [hiddenCals]);
+
+  useEffect(() => {
     api.get("/calendar/status").then((r) => {
       setConnected(r.data.connected);
       setGoogleEmail(r.data.email);
-      if (r.data.connected) loadEvents();
+      if (r.data.connected) {
+        api.get("/calendar/list").then((c) => setCalendars(c.data)).catch(() => {});
+        loadEvents();
+      }
     }).catch(() => {});
     // eslint-disable-next-line
   }, []);
@@ -99,13 +114,22 @@ export default function Plan() {
   const eventsByDay = useMemo(() => {
     const map = {};
     for (const ev of events) {
+      if (hiddenCals.has(ev._calendarId)) continue;
       const d = ev.start?.dateTime || ev.start?.date;
       if (!d) continue;
       const key = d.slice(0, 10);
       (map[key] = map[key] || []).push(ev);
     }
     return map;
-  }, [events]);
+  }, [events, hiddenCals]);
+
+  const toggleCal = (id) => {
+    setHiddenCals((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      return n;
+    });
+  };
 
   const todayKey = new Date().toISOString().slice(0, 10);
 
@@ -172,6 +196,27 @@ export default function Plan() {
             </div>
           ) : (
             <>
+              {calendars.length > 0 && (
+                <div className="flex gap-1.5 flex-wrap mb-3 pb-3 border-b border-border/40">
+                  {calendars.map((c) => {
+                    const hidden = hiddenCals.has(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => toggleCal(c.id)}
+                        data-testid={`cal-toggle-${c.id}`}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition ${
+                          hidden ? "opacity-40 border-border" : "border-foreground/20 bg-foreground/5"
+                        }`}
+                        title={hidden ? "Click to show" : "Click to hide"}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ background: c.background_color }} />
+                        <span className="max-w-[140px] truncate">{c.summary}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="grid grid-cols-7 gap-1 mb-1">
                 {DAYS_NL.map((d) => (
                   <div key={d} className="text-[10px] uppercase tracking-[0.15em] text-muted-foreground text-center py-1">{d}</div>
@@ -264,6 +309,7 @@ export default function Plan() {
       {editEvent && (
         <EventModal
           ev={editEvent}
+          calendars={calendars}
           onClose={() => setEditEvent(null)}
           onSaved={() => { setEditEvent(null); loadEvents(); }}
         />
@@ -282,10 +328,13 @@ function parseEvent(ev) {
     end: isAllDay ? ev.end.date : ev.end.dateTime,
     all_day: isAllDay,
     color_id: ev.colorId || null,
+    calendar_id: ev._calendarId || "primary",
+    calendar_summary: ev._calendarSummary || "",
   };
 }
 
-function EventModal({ ev, onClose, onSaved }) {
+function EventModal({ ev, calendars, onClose, onSaved }) {
+  const writableCals = (calendars || []).filter((c) => ["owner", "writer"].includes(c.access_role));
   const [form, setForm] = useState({
     title: ev.title || "",
     description: ev.description || "",
@@ -293,6 +342,7 @@ function EventModal({ ev, onClose, onSaved }) {
     start: toLocalInput(ev.start, ev.all_day),
     end: toLocalInput(ev.end || ev.start, ev.all_day),
     color_id: ev.color_id || null,
+    calendar_id: ev.calendar_id || (writableCals.find((c) => c.primary)?.id) || writableCals[0]?.id || "primary",
   });
   const [busy, setBusy] = useState(false);
   const isEdit = !!ev.id;
@@ -308,6 +358,7 @@ function EventModal({ ev, onClose, onSaved }) {
         start: form.all_day ? form.start.slice(0, 10) : new Date(form.start).toISOString(),
         end: form.all_day ? form.end.slice(0, 10) : new Date(form.end).toISOString(),
         color_id: form.color_id || null,
+        calendar_id: form.calendar_id || "primary",
       };
       if (isEdit) {
         await api.put(`/calendar/events/${ev.id}`, body);
@@ -325,7 +376,7 @@ function EventModal({ ev, onClose, onSaved }) {
     if (!window.confirm("Delete this event from Google Calendar?")) return;
     setBusy(true);
     try {
-      await api.delete(`/calendar/events/${ev.id}`);
+      await api.delete(`/calendar/events/${ev.id}?calendar_id=${encodeURIComponent(ev.calendar_id || "primary")}`);
       toast.success("Event deleted");
       onSaved();
     } catch (err) { toast.error(apiErr(err)); }
@@ -344,6 +395,18 @@ function EventModal({ ev, onClose, onSaved }) {
             value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
             className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" />
         </Field>
+        {writableCals.length > 1 && (
+          <Field label="Calendar">
+            <select value={form.calendar_id}
+              onChange={(e) => setForm({ ...form, calendar_id: e.target.value })}
+              data-testid="event-calendar-select"
+              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border">
+              {writableCals.map((c) => (
+                <option key={c.id} value={c.id}>{c.summary}{c.primary ? " (primary)" : ""}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={form.all_day} onChange={(e) => setForm({ ...form, all_day: e.target.checked })} />
           All-day event

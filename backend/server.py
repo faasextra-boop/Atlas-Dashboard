@@ -1807,27 +1807,71 @@ async def calendar_disconnect(user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
-@api.get("/calendar/events")
-async def list_calendar_events(
-    time_min: Optional[str] = None,
-    time_max: Optional[str] = None,
-    user: dict = Depends(get_current_user),
-):
+@api.get("/calendar/list")
+async def list_calendars(user: dict = Depends(get_current_user)):
+    """Return the user's Google calendar list with id, summary, color."""
     creds = await _get_google_creds(user["user_id"])
     if not creds:
         raise HTTPException(400, "Google Calendar not connected")
     from googleapiclient.discovery import build
     service = build("calendar", "v3", credentials=creds, cache_discovery=False)
     try:
-        result = service.events().list(
-            calendarId="primary",
-            timeMin=time_min or datetime.now(timezone.utc).isoformat(),
-            timeMax=time_max,
-            maxResults=250,
-            singleEvents=True,
-            orderBy="startTime",
-        ).execute()
-        return result.get("items", [])
+        result = service.calendarList().list().execute()
+        items = result.get("items", [])
+        return [
+            {
+                "id": c["id"],
+                "summary": c.get("summary", ""),
+                "description": c.get("description", ""),
+                "background_color": c.get("backgroundColor", "#0A84FF"),
+                "foreground_color": c.get("foregroundColor", "#FFFFFF"),
+                "primary": c.get("primary", False),
+                "selected": c.get("selected", True),
+                "access_role": c.get("accessRole", "reader"),
+            }
+            for c in items
+        ]
+    except Exception as e:
+        raise HTTPException(500, f"Calendar list error: {e}")
+
+
+@api.get("/calendar/events")
+async def list_calendar_events(
+    time_min: Optional[str] = None,
+    time_max: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Fetch events from ALL user calendars (not just primary)."""
+    creds = await _get_google_creds(user["user_id"])
+    if not creds:
+        raise HTTPException(400, "Google Calendar not connected")
+    from googleapiclient.discovery import build
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    try:
+        cal_list = service.calendarList().list().execute().get("items", [])
+        all_events = []
+        time_min_v = time_min or datetime.now(timezone.utc).isoformat()
+        for cal in cal_list:
+            if not cal.get("selected", True):
+                continue
+            try:
+                result = service.events().list(
+                    calendarId=cal["id"],
+                    timeMin=time_min_v,
+                    timeMax=time_max,
+                    maxResults=250,
+                    singleEvents=True,
+                    orderBy="startTime",
+                ).execute()
+                for ev in result.get("items", []):
+                    ev["_calendarId"] = cal["id"]
+                    ev["_calendarSummary"] = cal.get("summary", "")
+                    ev["_calendarColor"] = cal.get("backgroundColor", "#0A84FF")
+                    all_events.append(ev)
+            except Exception as e:
+                log.warning(f"Failed to fetch events from {cal['id']}: {e}")
+        all_events.sort(key=lambda e: (e.get("start", {}).get("dateTime") or e.get("start", {}).get("date") or ""))
+        return all_events
     except Exception as e:
         raise HTTPException(500, f"Calendar API error: {e}")
 
@@ -1839,6 +1883,7 @@ class CalendarEventIn(BaseModel):
     description: Optional[str] = ""
     all_day: bool = False
     color_id: Optional[str] = None
+    calendar_id: Optional[str] = "primary"
 
 
 def _build_event_body(data: CalendarEventIn):
@@ -1862,7 +1907,7 @@ async def create_calendar_event(data: CalendarEventIn, user: dict = Depends(get_
     from googleapiclient.discovery import build
     service = build("calendar", "v3", credentials=creds, cache_discovery=False)
     try:
-        return service.events().insert(calendarId="primary", body=_build_event_body(data)).execute()
+        return service.events().insert(calendarId=data.calendar_id or "primary", body=_build_event_body(data)).execute()
     except Exception as e:
         raise HTTPException(500, f"Could not create event: {e}")
 
@@ -1875,20 +1920,20 @@ async def update_calendar_event(event_id: str, data: CalendarEventIn, user: dict
     from googleapiclient.discovery import build
     service = build("calendar", "v3", credentials=creds, cache_discovery=False)
     try:
-        return service.events().update(calendarId="primary", eventId=event_id, body=_build_event_body(data)).execute()
+        return service.events().update(calendarId=data.calendar_id or "primary", eventId=event_id, body=_build_event_body(data)).execute()
     except Exception as e:
         raise HTTPException(500, f"Could not update event: {e}")
 
 
 @api.delete("/calendar/events/{event_id}")
-async def delete_calendar_event(event_id: str, user: dict = Depends(get_current_user)):
+async def delete_calendar_event(event_id: str, calendar_id: str = "primary", user: dict = Depends(get_current_user)):
     creds = await _get_google_creds(user["user_id"])
     if not creds:
         raise HTTPException(400, "Google Calendar not connected")
     from googleapiclient.discovery import build
     service = build("calendar", "v3", credentials=creds, cache_discovery=False)
     try:
-        service.events().delete(calendarId="primary", eventId=event_id).execute()
+        service.events().delete(calendarId=calendar_id, eventId=event_id).execute()
         return {"ok": True}
     except Exception as e:
         raise HTTPException(500, f"Could not delete event: {e}")
