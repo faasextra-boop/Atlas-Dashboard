@@ -10,6 +10,15 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - **Auth**: JWT (email/password, bcrypt) + Emergent Google Auth. **Strict re-login**: JWT stored in `sessionStorage` + `Authorization: Bearer` header, no auth cookies. Re-auth required every browser session.
 - **AI**: Claude Sonnet 4.5 (`claude-sonnet-4-5-20250929`) via Emergent Universal LLM Key
 
+## What's been implemented (v1.7 — 2026-02-11)
+
+### v1.7 (notifications, reports, recurring calendar, idle logout — 2026-02-11)
+- **Subtle in-app notifications** — bell icon in topbar with a small colored dot, glass popover with bills due (<=3 days), budgets exceeded (>100% of category for current month) and large transactions (above user-set threshold from `prefs.large_txn_threshold`). Per-item Dismiss + Clear all, persisted via `POST /api/notifications/dismiss`. Endpoint computes on every call from existing data, no separate notifications collection.
+- **Reports page (`/reports`)** with presets (this month / last / YTD / last year / all / custom), KPI cards (income, spent, net, savings rate), month-by-month bar chart, spending by category, largest 10 transactions. Backend `GET /api/reports/summary`, `GET /api/reports/csv` (attachment), `GET /api/reports/pdf` (reportlab — single-page A4 with KPIs + category + monthly + largest tables). Frontend downloads via `fetch()` + explicit `Authorization: Bearer` header.
+- **Recurring bills calendar view** — list/calendar toggle on Planning > Recurring. Calendar grid shows each bill on its `due_day` as color-coded chips (legend above), prev/next month nav. Per-bill `CalendarPlus` button + "Sync month to Google" button push events to the user's primary Google Calendar via `POST /api/calendar/events`. Buttons disabled until Google Calendar is connected.
+- **Idle auto-logout (20 min)** — new `useIdleLogout` hook listens to `mousemove`/`keydown`/`click`/`touchstart`/`scroll` + `visibilitychange`; wired in `AppShell`. Combined with strict sessionStorage re-login, the app sees you out after 20 min of inactivity.
+- **Drag-and-drop dashboard widgets** — already shipped previously, retained and verified.
+
 ## What's been implemented (v1.6 — 2026-02-11)
 
 ### v1.6 (strict re-login + calendar chip colors — 2026-02-11)
