@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { api } from "@/lib/api";
+import { api, getAuthToken, setAuthToken } from "@/lib/api";
 
 const AuthContext = createContext(null);
 
@@ -8,10 +8,17 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   const checkAuth = useCallback(async () => {
+    // No token in sessionStorage → not signed in. Strict login policy.
+    if (!getAuthToken()) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
     try {
       const { data } = await api.get("/auth/me");
       setUser(data);
     } catch {
+      setAuthToken(null);
       setUser(null);
     } finally {
       setLoading(false);
@@ -29,12 +36,14 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     const { data } = await api.post("/auth/login", { email, password });
+    if (data?.access_token) setAuthToken(data.access_token);
     setUser(data);
     return data;
   };
 
   const register = async (email, password, name) => {
     const { data } = await api.post("/auth/register", { email, password, name });
+    if (data?.access_token) setAuthToken(data.access_token);
     setUser(data);
     return data;
   };
@@ -45,6 +54,7 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {
       console.warn("Logout request failed (clearing client state anyway):", e);
     }
+    setAuthToken(null);
     setUser(null);
   };
 

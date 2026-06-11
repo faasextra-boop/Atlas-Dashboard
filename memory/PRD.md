@@ -7,8 +7,15 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - **Frontend**: React + React Router + Tailwind + Shadcn UI + Recharts + next-themes
 - **Backend**: FastAPI + Motor (MongoDB async)
 - **Database**: MongoDB (atlas_finance)
-- **Auth**: JWT (email/password, bcrypt) + Emergent Google Auth (cookie-based, 7-day sessions)
+- **Auth**: JWT (email/password, bcrypt) + Emergent Google Auth. **Strict re-login**: JWT stored in `sessionStorage` + `Authorization: Bearer` header, no auth cookies. Re-auth required every browser session.
 - **AI**: Claude Sonnet 4.5 (`claude-sonnet-4-5-20250929`) via Emergent Universal LLM Key
+
+## What's been implemented (v1.6 — 2026-02-11)
+
+### v1.6 (strict re-login + calendar chip colors — 2026-02-11)
+- **Strict "log in every time" enforcement** — frontend JWT moved from cookies to `sessionStorage` (`atlas-auth-token`); axios sends `Authorization: Bearer <token>`; `withCredentials=false`. Closing the browser/tab clears the token → user MUST re-authenticate every visit. Google Auth callback now also stores its JWT in sessionStorage so the same rule applies. Verified via Playwright: visiting `/dashboard` with empty sessionStorage redirects to `/login`.
+- **Google Calendar event chips colored per calendar** — event chips in the Plan grid now use `colorOf(ev, calendarMap)` (`event.colorId` override → calendar background color → default), matching the legend chips above.
+- **CSV import — account selection** — confirmed: the import modal already has a "Target account" dropdown so the user explicitly chooses which bank account the CSV belongs to. (User chose manual CSV + bank selection over IMAP forwarding.)
 
 ## What's been implemented (v1.1 — 2026-02-10)
 
@@ -53,7 +60,7 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 ## Core requirements (static)
 - EUR / nl-NL formatting everywhere
 - Mobile responsive, dark + light modes
-- JWT auth secure cookie + Emergent Google session, both supported on `/api/auth/me`
+- JWT auth via `Authorization: Bearer` header from `sessionStorage` (strict re-login). Also supports Emergent Google session via the same Bearer flow.
 - All endpoints prefixed `/api`
 - `data-testid` on every interactive element
 

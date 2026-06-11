@@ -1,13 +1,13 @@
 # Atlas Finance — Test Credentials
 
 ## Admin / Test User
-A test user can be created via the registration endpoint.
+A test user is pre-seeded:
 
 - **Email**: `test@atlas.app`
 - **Password**: `atlas1234`
 - **Provider**: email
 
-To create:
+To create (idempotent — 400 if already exists):
 ```
 curl -X POST $REACT_APP_BACKEND_URL/api/auth/register \
   -H "Content-Type: application/json" \
@@ -15,14 +15,15 @@ curl -X POST $REACT_APP_BACKEND_URL/api/auth/register \
 ```
 
 ## Auth endpoints
-- `POST /api/auth/register` — `{email, password, name}`
-- `POST /api/auth/login` — `{email, password}`
-- `POST /api/auth/session` — Emergent Google session_id exchange
-- `GET  /api/auth/me`
+- `POST /api/auth/register` — `{email, password, name}` → returns `{access_token, ...}`
+- `POST /api/auth/login` — `{email, password}` → returns `{access_token, ...}`
+- `POST /api/auth/session` — Emergent Google `session_id` exchange → returns `{access_token, ...}`
+- `GET  /api/auth/me` — requires `Authorization: Bearer <token>`
 - `POST /api/auth/logout`
 
-## Notes
-- Currency fixed to EUR with nl-NL locale.
-- JWT cookies: `access_token` (HttpOnly, SameSite=None, Secure, 7 days)
-- Google session: `session_token` cookie (HttpOnly)
+## Auth model (strict re-login)
+- Frontend stores JWT in **`sessionStorage`** under key `atlas-auth-token`.
+- All API calls send `Authorization: Bearer <token>` (no cookies — `withCredentials: false`).
+- Closing the browser/tab clears `sessionStorage` → user MUST re-authenticate every time.
+- JWT lifetime: 24 h (server side).
 - After login, call `POST /api/seed/demo` to load sample data.

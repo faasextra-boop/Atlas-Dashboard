@@ -343,6 +343,7 @@ async def google_session(request: Request, response: Response):
         "name": data.get("name"),
         "picture": data.get("picture"),
         "provider": "google",
+        "access_token": create_access_token(user_id, email),
     }
 
 

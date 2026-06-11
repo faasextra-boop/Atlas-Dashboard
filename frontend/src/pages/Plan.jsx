@@ -15,10 +15,11 @@ const GOOGLE_COLORS = {
 };
 const DEFAULT_EVENT_COLOR = "#0A84FF";
 
-function colorOf(ev) {
-  // Priority: event's own colorId override → calendar's own background color → default
+function colorOf(ev, calendarMap) {
+  // Priority: event's own colorId override → calendar's color from list → default
   if (ev.colorId && GOOGLE_COLORS[ev.colorId]) return GOOGLE_COLORS[ev.colorId];
   if (ev._calendarColor) return ev._calendarColor;
+  if (ev._calendarId && calendarMap?.[ev._calendarId]) return calendarMap[ev._calendarId];
   return DEFAULT_EVENT_COLOR;
 }
 
@@ -131,6 +132,12 @@ export default function Plan() {
     });
   };
 
+  const calendarColorMap = useMemo(() => {
+    const m = {};
+    for (const c of calendars) m[c.id] = c.background_color;
+    return m;
+  }, [calendars]);
+
   const todayKey = new Date().toISOString().slice(0, 10);
 
   // Todos
@@ -239,12 +246,21 @@ export default function Plan() {
                     >
                       <div className={`text-xs font-medium ${isToday ? "text-[#0A84FF]" : ""}`}>{d.getDate()}</div>
                       <div className="space-y-0.5 mt-0.5">
-                        {dayEvents.slice(0, 2).map((ev) => (
-                          <div key={ev.id} onClick={(e) => { e.stopPropagation(); setEditEvent(parseEvent(ev)); }}
-                            className="text-[10px] truncate px-1 py-0.5 rounded bg-[#0A84FF] text-white">
-                            {ev.summary || "(no title)"}
-                          </div>
-                        ))}
+                        {dayEvents.slice(0, 2).map((ev) => {
+                          const bg = colorOf(ev, calendarColorMap);
+                          return (
+                            <div
+                              key={ev.id}
+                              onClick={(e) => { e.stopPropagation(); setEditEvent(parseEvent(ev)); }}
+                              data-testid={`cal-event-${ev.id}`}
+                              className="text-[10px] truncate px-1 py-0.5 rounded text-white"
+                              style={{ backgroundColor: bg }}
+                              title={ev.summary || "(no title)"}
+                            >
+                              {ev.summary || "(no title)"}
+                            </div>
+                          );
+                        })}
                         {dayEvents.length > 2 && (
                           <div className="text-[9px] text-muted-foreground">+{dayEvents.length - 2} more</div>
                         )}

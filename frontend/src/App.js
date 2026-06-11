@@ -28,7 +28,11 @@ function AuthCallback() {
     if (!sid) { navigate("/login"); return; }
     (async () => {
       try {
-        await api.post("/auth/session", { session_id: sid });
+        const { data } = await api.post("/auth/session", { session_id: sid });
+        if (data?.access_token) {
+          // Store strict-session JWT (cleared when browser closes)
+          sessionStorage.setItem("atlas-auth-token", data.access_token);
+        }
         window.location.replace("/dashboard");
       } catch {
         navigate("/login");
