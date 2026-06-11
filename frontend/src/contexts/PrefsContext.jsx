@@ -9,6 +9,8 @@ const DEFAULTS = {
   primary_currency: "EUR",
   dashboard_widgets: ["net_worth", "allocation", "monthly_spending", "runway", "upcoming_bills", "spending_by_category"],
   dashboard_layout: [],
+  large_txn_threshold: 250,
+  dismissed_notifications: [],
 };
 
 export const PrefsProvider = ({ children }) => {

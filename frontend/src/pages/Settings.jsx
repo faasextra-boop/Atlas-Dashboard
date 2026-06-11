@@ -77,6 +77,26 @@ export default function Settings() {
         </select>
       </div>
 
+      <div className="glass rounded-3xl p-6">
+        <div className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Notifications</div>
+        <p className="text-sm text-muted-foreground mt-1">
+          Atlas will quietly flag bills due in 3 days, budgets you&apos;ve exceeded, and any transactions above this threshold.
+        </p>
+        <div className="mt-3 flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">Large transaction threshold</span>
+          <span className="text-sm text-muted-foreground">€</span>
+          <input
+            type="number"
+            min="1"
+            step="10"
+            data-testid="large-txn-threshold-input"
+            value={prefs?.large_txn_threshold ?? 250}
+            onChange={(e) => update({ large_txn_threshold: parseFloat(e.target.value) || 0 })}
+            className="w-28 px-3 py-2 rounded-full bg-secondary/40 border border-border text-sm tabular"
+          />
+        </div>
+      </div>
+
       <div className="glass rounded-3xl p-6 flex items-center justify-between gap-4 flex-wrap">
         <div>
           <div className="font-semibold flex items-center gap-2"><Sparkles size={16} /> Try demo data</div>

@@ -508,6 +508,8 @@ class PreferencesIn(BaseModel):
     dashboard_widgets: Optional[List[str]] = None
     dashboard_layout: Optional[List[dict]] = None  # [{i, x, y, w, h}]
     primary_currency: Optional[str] = None
+    large_txn_threshold: Optional[float] = None  # EUR, default 250
+    dismissed_notifications: Optional[List[str]] = None  # list of notification ids
 
 
 @api.get("/preferences")
@@ -519,9 +521,13 @@ async def get_preferences(user: dict = Depends(get_current_user)):
             "dashboard_widgets": ["net_worth", "allocation", "monthly_spending", "runway", "upcoming_bills", "spending_by_category"],
             "dashboard_layout": [],
             "primary_currency": "EUR",
+            "large_txn_threshold": 250.0,
+            "dismissed_notifications": [],
         }
     doc.setdefault("primary_currency", "EUR")
     doc.setdefault("dashboard_layout", [])
+    doc.setdefault("large_txn_threshold", 250.0)
+    doc.setdefault("dismissed_notifications", [])
     return doc
 
 
@@ -1938,6 +1944,327 @@ async def delete_calendar_event(event_id: str, calendar_id: str = "primary", use
         return {"ok": True}
     except Exception as e:
         raise HTTPException(500, f"Could not delete event: {e}")
+
+
+# ---------- Notifications (computed, subtle) ----------
+@api.get("/notifications")
+async def get_notifications(user: dict = Depends(get_current_user)):
+    """
+    Compute notifications on the fly from existing data.
+    Categories: bills due in <=3 days, budget exceeded (>100% of category for current month),
+    large recent transactions (above user threshold).
+    """
+    uid = user["user_id"]
+    prefs = await db.preferences.find_one({"user_id": uid}, {"_id": 0}) or {}
+    threshold = float(prefs.get("large_txn_threshold", 250.0))
+    dismissed = set(prefs.get("dismissed_notifications", []) or [])
+
+    today = datetime.now(timezone.utc)
+    today_day = today.day
+    cur_month = today.strftime("%Y-%m")
+    items: list = []
+
+    # --- 1. Bills due within 3 days ---
+    bills = await db.recurring.find({"user_id": uid, "active": True}, {"_id": 0}).to_list(1000)
+    for b in bills:
+        dd = b.get("due_day", 1)
+        due_year, due_month = today.year, today.month
+        if dd < today_day:
+            due_month += 1
+            if due_month > 12:
+                due_month = 1
+                due_year += 1
+        try:
+            due_date = date(due_year, due_month, min(dd, 28))
+        except Exception:
+            continue
+        days = (due_date - today.date()).days
+        if 0 <= days <= 3:
+            nid = f"bill:{b['id']}:{due_date.isoformat()}"
+            if nid in dismissed:
+                continue
+            items.append({
+                "id": nid,
+                "kind": "bill_due",
+                "severity": "info" if days > 1 else "warn",
+                "title": f"{b.get('name','Bill')} due {'today' if days == 0 else 'tomorrow' if days == 1 else f'in {days} days'}",
+                "body": f"€{b.get('amount', 0):.2f} • {b.get('category','Bills')}",
+                "amount": b.get("amount", 0),
+                "created_at": now_iso(),
+                "link": "/planning",
+            })
+
+    # --- 2. Budget exceeded (current month) ---
+    budgets = await db.budgets.find({"user_id": uid, "month": cur_month}, {"_id": 0}).to_list(1000)
+    if budgets:
+        txs = await db.transactions.find(
+            {"user_id": uid, "date": {"$regex": f"^{cur_month}"}, "amount": {"$lt": 0}}, {"_id": 0}
+        ).to_list(10000)
+        spent_by_cat: dict = {}
+        for t in txs:
+            spent_by_cat[t.get("category", "Other")] = spent_by_cat.get(t.get("category", "Other"), 0) + (-t["amount"])
+        for b in budgets:
+            cat = b.get("category")
+            bgt = float(b.get("amount", 0))
+            spent = float(spent_by_cat.get(cat, 0))
+            if bgt > 0 and spent > bgt:
+                nid = f"budget:{cur_month}:{cat}"
+                if nid in dismissed:
+                    continue
+                pct = int((spent / bgt) * 100)
+                items.append({
+                    "id": nid,
+                    "kind": "budget_exceeded",
+                    "severity": "warn",
+                    "title": f"{cat} budget exceeded ({pct}%)",
+                    "body": f"Spent €{spent:.2f} of €{bgt:.2f}",
+                    "amount": spent,
+                    "created_at": now_iso(),
+                    "link": "/planning",
+                })
+
+    # --- 3. Large recent transactions (last 14 days) ---
+    cutoff = (today - timedelta(days=14)).date().isoformat()
+    big_txs = await db.transactions.find(
+        {"user_id": uid, "date": {"$gte": cutoff}, "amount": {"$lt": -threshold}},
+        {"_id": 0},
+    ).sort("date", -1).to_list(50)
+    for t in big_txs:
+        nid = f"largetxn:{t['id']}"
+        if nid in dismissed:
+            continue
+        items.append({
+            "id": nid,
+            "kind": "large_txn",
+            "severity": "info",
+            "title": f"Large transaction · €{-t['amount']:.2f}",
+            "body": f"{t.get('description','—')} • {t.get('category','Other')} • {t.get('date','')[:10]}",
+            "amount": -t["amount"],
+            "created_at": now_iso(),
+            "link": "/money",
+        })
+
+    # newest-first by created_at not meaningful here; keep bills > budgets > txns ordering with sub-sort
+    return items
+
+
+class DismissIn(BaseModel):
+    ids: List[str]
+
+
+@api.post("/notifications/dismiss")
+async def dismiss_notifications(data: DismissIn, user: dict = Depends(get_current_user)):
+    uid = user["user_id"]
+    pref = await db.preferences.find_one({"user_id": uid}) or {}
+    dismissed = set(pref.get("dismissed_notifications", []) or [])
+    dismissed.update(data.ids)
+    # keep list bounded
+    dismissed_list = list(dismissed)[-500:]
+    await db.preferences.update_one(
+        {"user_id": uid},
+        {"$set": {"dismissed_notifications": dismissed_list}, "$setOnInsert": {"user_id": uid}},
+        upsert=True,
+    )
+    return {"ok": True, "count": len(dismissed_list)}
+
+
+# ---------- Reports (CSV + PDF) ----------
+def _report_data(uid: str, txs: list, accounts: list, budgets: list) -> dict:
+    total_in = sum(t["amount"] for t in txs if t["amount"] > 0)
+    total_out = sum(-t["amount"] for t in txs if t["amount"] < 0)
+    net = total_in - total_out
+    by_cat: dict = {}
+    for t in txs:
+        if t["amount"] < 0:
+            by_cat[t.get("category", "Other")] = by_cat.get(t.get("category", "Other"), 0) + (-t["amount"])
+    by_cat_sorted = sorted(by_cat.items(), key=lambda x: x[1], reverse=True)
+    # by month
+    by_month: dict = {}
+    for t in txs:
+        m = (t.get("date") or "")[:7]
+        if not m:
+            continue
+        d = by_month.setdefault(m, {"income": 0.0, "spent": 0.0})
+        if t["amount"] >= 0:
+            d["income"] += t["amount"]
+        else:
+            d["spent"] += -t["amount"]
+    largest = sorted(txs, key=lambda x: abs(x["amount"]), reverse=True)[:10]
+    return {
+        "income": total_in,
+        "spent": total_out,
+        "net": net,
+        "savings_rate": (net / total_in) if total_in > 0 else 0,
+        "by_category": [{"category": k, "amount": v} for k, v in by_cat_sorted],
+        "by_month": [{"month": k, **v} for k, v in sorted(by_month.items())],
+        "largest": largest,
+        "tx_count": len(txs),
+    }
+
+
+async def _fetch_report(uid: str, date_from: str, date_to: str):
+    txs = await db.transactions.find(
+        {"user_id": uid, "date": {"$gte": date_from, "$lte": date_to}}, {"_id": 0}
+    ).to_list(20000)
+    accounts = await db.accounts.find({"user_id": uid}, {"_id": 0}).to_list(1000)
+    budgets = await db.budgets.find({"user_id": uid}, {"_id": 0}).to_list(2000)
+    return _report_data(uid, txs, accounts, budgets), txs
+
+
+@api.get("/reports/summary")
+async def report_summary(date_from: str, date_to: str, user: dict = Depends(get_current_user)):
+    data, _ = await _fetch_report(user["user_id"], date_from, date_to)
+    return {"date_from": date_from, "date_to": date_to, **data}
+
+
+@api.get("/reports/csv")
+async def report_csv(date_from: str, date_to: str, user: dict = Depends(get_current_user)):
+    """Stream all transactions in range as a CSV."""
+    _, txs = await _fetch_report(user["user_id"], date_from, date_to)
+    txs.sort(key=lambda x: x.get("date", ""))
+    buf = _io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(["Date", "Description", "Category", "Amount (EUR)", "Account ID"])
+    for t in txs:
+        w.writerow([
+            (t.get("date") or "")[:10],
+            t.get("description", ""),
+            t.get("category", ""),
+            f"{t.get('amount', 0):.2f}",
+            t.get("account_id", ""),
+        ])
+    from fastapi.responses import Response as FastResponse
+    fname = f"atlas-transactions-{date_from}_to_{date_to}.csv"
+    return FastResponse(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@api.get("/reports/pdf")
+async def report_pdf(date_from: str, date_to: str, user: dict = Depends(get_current_user)):
+    """Render a single-page PDF report."""
+    data, _ = await _fetch_report(user["user_id"], date_from, date_to)
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
+    buf = _io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=18 * mm, bottomMargin=18 * mm,
+                            title=f"Atlas Finance Report {date_from} → {date_to}")
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("title", parent=styles["Title"], fontName="Helvetica-Bold",
+                                  fontSize=22, leading=26, textColor=colors.HexColor("#0a0a0a"))
+    h2 = ParagraphStyle("h2", parent=styles["Heading2"], fontName="Helvetica-Bold",
+                        fontSize=11, leading=14, textColor=colors.HexColor("#555"),
+                        spaceBefore=14, spaceAfter=4, letterSpacing=1.5)
+    body = ParagraphStyle("body", parent=styles["BodyText"], fontName="Helvetica", fontSize=10, leading=14)
+    muted = ParagraphStyle("muted", parent=body, textColor=colors.HexColor("#888"), fontSize=9)
+
+    story = []
+    story.append(Paragraph("Atlas Finance Report", title_style))
+    story.append(Paragraph(f"{date_from} → {date_to} • {user.get('name') or user.get('email','')}", muted))
+    story.append(Spacer(1, 14))
+
+    # KPI cards as a table
+    kpi = [
+        ["INCOME", "SPENT", "NET", "SAVINGS RATE"],
+        [f"€{data['income']:,.2f}", f"€{data['spent']:,.2f}", f"€{data['net']:,.2f}",
+         f"{data['savings_rate'] * 100:.1f}%"],
+    ]
+    t = Table(kpi, colWidths=[42 * mm] * 4)
+    t.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 8),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#888")),
+        ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 1), (-1, 1), 16),
+        ("LINEABOVE", (0, 1), (-1, 1), 0.5, colors.HexColor("#e5e5e5")),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(t)
+
+    # By category
+    if data["by_category"]:
+        story.append(Paragraph("SPENDING BY CATEGORY", h2))
+        rows = [["Category", "Amount", "% of total"]]
+        total = data["spent"] or 1
+        for c in data["by_category"][:15]:
+            rows.append([c["category"], f"€{c['amount']:,.2f}", f"{(c['amount']/total)*100:.1f}%"])
+        tab = Table(rows, colWidths=[80 * mm, 40 * mm, 40 * mm])
+        tab.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#888")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#fafafa")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#fbfbfb")]),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ]))
+        story.append(tab)
+
+    # Monthly breakdown
+    if len(data["by_month"]) > 1:
+        story.append(Paragraph("MONTH-BY-MONTH", h2))
+        rows = [["Month", "Income", "Spent", "Net"]]
+        for m in data["by_month"]:
+            rows.append([m["month"], f"€{m['income']:,.2f}", f"€{m['spent']:,.2f}",
+                         f"€{m['income'] - m['spent']:,.2f}"])
+        tab = Table(rows, colWidths=[40 * mm, 40 * mm, 40 * mm, 40 * mm])
+        tab.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#888")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#fafafa")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#fbfbfb")]),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(tab)
+
+    # Largest transactions
+    if data["largest"]:
+        story.append(Paragraph("LARGEST TRANSACTIONS", h2))
+        rows = [["Date", "Description", "Category", "Amount"]]
+        for tx in data["largest"][:10]:
+            rows.append([
+                (tx.get("date") or "")[:10],
+                (tx.get("description") or "")[:48],
+                tx.get("category", "—"),
+                f"€{tx.get('amount', 0):,.2f}",
+            ])
+        tab = Table(rows, colWidths=[25 * mm, 75 * mm, 35 * mm, 30 * mm])
+        tab.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#888")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#fafafa")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#fbfbfb")]),
+            ("ALIGN", (3, 0), (3, -1), "RIGHT"),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(tab)
+
+    story.append(Spacer(1, 18))
+    story.append(Paragraph(f"Generated by Atlas Finance • {now_iso()[:10]}", muted))
+
+    doc.build(story)
+    pdf = buf.getvalue()
+    from fastapi.responses import Response as FastResponse
+    fname = f"atlas-report-{date_from}_to_{date_to}.pdf"
+    return FastResponse(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 # ---------- Health ----------

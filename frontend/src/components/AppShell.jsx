@@ -3,9 +3,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import {
   LayoutDashboard, Wallet, Target, TrendingUp, Plane, MessageCircle,
-  CalendarDays, Settings as SettingsIcon, Moon, Sun, LogOut, Menu, X
+  CalendarDays, Settings as SettingsIcon, Moon, Sun, LogOut, Menu, X, FileText
 } from "lucide-react";
 import { useState } from "react";
+import NotificationsBell from "@/components/atlas/NotificationsBell";
+import useIdleLogout from "@/hooks/useIdleLogout";
 
 const NAV = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -13,6 +15,7 @@ const NAV = [
   { to: "/planning", label: "Planning", icon: Target },
   { to: "/wealth", label: "Wealth", icon: TrendingUp },
   { to: "/plan", label: "Plan", icon: CalendarDays },
+  { to: "/reports", label: "Reports", icon: FileText },
   { to: "/travel", label: "Travel", icon: Plane },
   { to: "/assistant", label: "AI Assistant", icon: MessageCircle },
   { to: "/settings", label: "Settings", icon: SettingsIcon },
@@ -23,6 +26,15 @@ export default function AppShell({ children }) {
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+
+  // Strict 20-minute idle auto-logout
+  useIdleLogout({
+    timeoutMs: 20 * 60 * 1000,
+    onIdle: async () => {
+      await logout();
+      navigate("/login", { replace: true });
+    },
+  });
 
   const onLogout = async () => {
     await logout();
@@ -119,14 +131,17 @@ export default function AppShell({ children }) {
               <div className="font-display text-xl font-semibold leading-tight">{user?.name || "Atlas"}</div>
             </div>
           </div>
-          <button
-            data-testid="theme-toggle"
-            onClick={toggle}
-            className="p-2.5 rounded-full hover:bg-foreground/5 transition"
-            aria-label="Toggle theme"
-          >
-            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
+          <div className="flex items-center gap-2">
+            <NotificationsBell />
+            <button
+              data-testid="theme-toggle"
+              onClick={toggle}
+              className="p-2.5 rounded-full hover:bg-foreground/5 transition"
+              aria-label="Toggle theme"
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+          </div>
         </header>
         <div className="flex-1 px-4 md:px-8 py-6 md:py-8">{children}</div>
       </main>

@@ -1,0 +1,62 @@
+{
+  "summary": "Tested Atlas Finance v2 features: notifications (bell + popover + dismiss + clear-all), Reports page (CSV/PDF/summary), Recurring calendar view + Google sync buttons, preferences large_txn_threshold, strict re-login. Backend 10/10 pytest passing. Frontend verified end-to-end via Playwright.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard", "issues": ["Recharts width(-1)/height(-1) warnings still present on first render (unchanged from iteration_1, charts render correctly)."]},
+      {"screen": "Reports", "issues": ["KPI cards display USD '$' prefix (e.g. $1,450.00) but the rest of the app is configured for EUR (primary_currency=EUR, CSV header is 'Amount (EUR)'). The Reports page currency formatter appears to use the default locale ($) instead of EUR — minor cosmetic mismatch."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_atlas.py",
+    "/app/backend/tests/test_atlas_v2.py",
+    "/app/test_reports/pytest/pytest_v2_results.xml"
+  ],
+  "action_items": [
+    "Optional: Make Reports page format amounts as EUR (the rest of the app uses €). Currently it shows USD $ for Income/Spent/Net + largest tx list.",
+    "Optional: Silence Recharts width(-1)/height(-1) warnings by giving the ResponsiveContainer parent an explicit height/minHeight."
+  ],
+  "critical_code_review_comments": [
+    "NotificationsBell uses a mousedown outside-click handler. Works correctly, but the dot is hidden behind a relatively small click area — fine.",
+    "Reports.jsx CSV/PDF download uses fetch() with explicit Bearer header — correct since <a download> can't carry auth. Good implementation.",
+    "/api/notifications recomputes on every call (no caching). For users with many bills/txs this could become slow; consider memoizing or adding a simple TTL cache.",
+    "useIdleLogout correctly listens to mousemove/keydown/click/touchstart/scroll and calls onIdle → logout() after 20 min. Hook is wired in AppShell.jsx.",
+    "server.py has grown to 2310 lines; still recommend splitting into routers (notifications/reports/preferences/auth/...)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_atlas_v2.py (new)",
+    "/app/test_reports/pytest/pytest_v2_results.xml (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (10/10 new tests, plus prior 16/16)",
+    "frontend": "100% of tested flows"
+  },
+  "test_credentials": "test@atlas.app / atlas1234 (pre-seeded), also created ephemeral v2user+<rand>@atlas.app for backend pytest run.",
+  "seed_data_creation": "Per-test user receives 4 accounts, ~17 txs, ~9 budgets, 5 recurring bills, 3 goals, 1 trip via POST /api/seed/demo.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Use /app/backend/tests/test_atlas_v2.py as regression for notifications/reports/preferences. Notifications popover uses React conditional rendering inside the bell's wrapping div; in Playwright use normal Locator.click() (not force=True with raw page.click) so the React onClick fires after the outside-mousedown handler. Recurring page has list & calendar views; rec-prev-month / rec-next-month / sync-all-bills-btn render only in calendar view. Reports endpoints require Authorization: Bearer; the frontend fetches them via fetch() with explicit header (api.js axios instance also works).",
+  "verified_features": [
+    "GET /api/notifications returns computed items with required fields; bills+budgets+large_txns each appear when conditions met.",
+    "POST /api/notifications/dismiss persists dismissed ids in preferences and they don't reappear on subsequent /notifications.",
+    "Lowering large_txn_threshold strictly increases the number of large_txn notifications (verified 100000 vs 1).",
+    "GET /api/preferences includes large_txn_threshold (default 250) and dismissed_notifications (default []); PUT persists.",
+    "GET /api/reports/summary returns {income,spent,net,savings_rate,by_category,by_month,largest,tx_count}.",
+    "GET /api/reports/csv returns text/csv + Content-Disposition attachment + header 'Date,Description,Category,Amount (EUR),Account ID'.",
+    "GET /api/reports/pdf returns application/pdf bytes starting with %PDF.",
+    "All new endpoints return 401 without Bearer token.",
+    "Frontend: bell icon (data-testid='notifications-bell-btn') visible, dot appears when notifications exist, popover (data-testid='notifications-popover') opens with items, per-item Dismiss removes, Clear all empties.",
+    "Frontend: /reports route reachable from sidebar (data-testid='nav-reports'); preset chips, date inputs, KPI cards, category list, largest tx list all render; export-csv-btn and export-pdf-btn trigger 200 responses with correct content-type.",
+    "Frontend: Recurring tab has rec-view-list / rec-view-calendar toggles; calendar view shows rec-cal-day-* cells with bill chips; rec-prev-month/rec-next-month buttons work; sync-all-bills-btn and sync-bill-<id> are disabled when Google Calendar is not connected (expected).",
+    "Frontend: Settings large-txn-threshold-input persists across reload (verified 175).",
+    "Frontend: Strict re-login — clearing sessionStorage and visiting /dashboard redirects to /login.",
+    "Code review: useIdleLogout correctly attaches mousemove/keydown/click/touchstart/scroll listeners and calls onIdle → logout() after 20 minutes; wired in AppShell.jsx.",
+    "Dashboard Customize button still present (drag-and-drop reorder feature retained)."
+  ],
+  "rca of the issue": "No bugs identified in v2 feature set. Minor cosmetic mismatch: Reports KPI cards show '$' prefix instead of '€' — not a functional defect."
+}
