@@ -3,7 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import {
   LayoutDashboard, Wallet, Target, TrendingUp, Plane, MessageCircle,
-  Settings as SettingsIcon, Moon, Sun, LogOut, Menu, X
+  CalendarDays, Settings as SettingsIcon, Moon, Sun, LogOut, Menu, X
 } from "lucide-react";
 import { useState } from "react";
 
@@ -12,6 +12,7 @@ const NAV = [
   { to: "/money", label: "Money", icon: Wallet },
   { to: "/planning", label: "Planning", icon: Target },
   { to: "/wealth", label: "Wealth", icon: TrendingUp },
+  { to: "/plan", label: "Plan", icon: CalendarDays },
   { to: "/travel", label: "Travel", icon: Plane },
   { to: "/assistant", label: "AI Assistant", icon: MessageCircle },
   { to: "/settings", label: "Settings", icon: SettingsIcon },

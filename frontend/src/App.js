@@ -15,6 +15,7 @@ import Planning from "@/pages/Planning";
 import Wealth from "@/pages/Wealth";
 import Travel from "@/pages/Travel";
 import Assistant from "@/pages/Assistant";
+import Plan from "@/pages/Plan";
 import Settings from "@/pages/Settings";
 
 // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
@@ -73,6 +74,7 @@ function AppRouter() {
       <Route path="/planning" element={<Protected><AppShell><Planning /></AppShell></Protected>} />
       <Route path="/wealth" element={<Protected><AppShell><Wealth /></AppShell></Protected>} />
       <Route path="/travel" element={<Protected><AppShell><Travel /></AppShell></Protected>} />
+      <Route path="/plan" element={<Protected><AppShell><Plan /></AppShell></Protected>} />
       <Route path="/assistant" element={<Protected><AppShell><Assistant /></AppShell></Protected>} />
       <Route path="/settings" element={<Protected><AppShell><Settings /></AppShell></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />

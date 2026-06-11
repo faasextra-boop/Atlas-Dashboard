@@ -26,6 +26,10 @@ DB_NAME = os.environ["DB_NAME"]
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGO = "HS256"
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+GOOGLE_REDIRECT_URI = f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/api/oauth/calendar/callback"
+GOOGLE_CAL_SCOPES = ["https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/userinfo.email"]
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
 
 client = AsyncIOMotorClient(MONGO_URL)
@@ -1688,6 +1692,203 @@ async def serve_file(
         raise HTTPException(404, "File not found")
     data, ct = get_object(path)
     return Response(content=data, media_type=record.get("content_type") or ct)
+
+
+# ---------- Google Calendar ----------
+from fastapi.responses import RedirectResponse
+
+
+async def _get_google_creds(user_id: str):
+    """Return refreshed google Credentials for user, or None if not connected."""
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import Request as GoogleRequest
+
+    tokens = await db.google_tokens.find_one({"user_id": user_id}, {"_id": 0})
+    if not tokens:
+        return None
+    creds = Credentials(
+        token=tokens.get("access_token"),
+        refresh_token=tokens.get("refresh_token"),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=GOOGLE_CLIENT_ID,
+        client_secret=GOOGLE_CLIENT_SECRET,
+        scopes=GOOGLE_CAL_SCOPES,
+    )
+    if creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(GoogleRequest())
+            await db.google_tokens.update_one(
+                {"user_id": user_id},
+                {"$set": {"access_token": creds.token, "updated_at": now_iso()}},
+            )
+        except Exception as e:
+            log.warning(f"Google token refresh failed: {e}")
+            return None
+    return creds
+
+
+@api.get("/calendar/status")
+async def calendar_status(user: dict = Depends(get_current_user)):
+    tokens = await db.google_tokens.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {"connected": bool(tokens), "email": tokens.get("email") if tokens else None}
+
+
+@api.get("/calendar/auth/start")
+async def calendar_auth_start(user: dict = Depends(get_current_user)):
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(500, "Google Calendar not configured")
+    from urllib.parse import urlencode
+    state = secrets.token_urlsafe(24)
+    await db.oauth_states.insert_one({
+        "state": state, "user_id": user["user_id"],
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+    })
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": " ".join(GOOGLE_CAL_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": state,
+    }
+    return {"authorization_url": f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"}
+
+
+@api.get("/oauth/calendar/callback")
+async def calendar_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if error or not code or not state:
+        return RedirectResponse(f"{FRONTEND_URL}/plan?google=error")
+    record = await db.oauth_states.find_one({"state": state}, {"_id": 0})
+    if not record:
+        return RedirectResponse(f"{FRONTEND_URL}/plan?google=invalid")
+    await db.oauth_states.delete_one({"state": state})
+    user_id = record["user_id"]
+
+    async with httpx.AsyncClient(timeout=20) as cx:
+        token_resp = await cx.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": GOOGLE_REDIRECT_URI,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_resp.status_code != 200:
+            log.error(f"Token exchange failed: {token_resp.text}")
+            return RedirectResponse(f"{FRONTEND_URL}/plan?google=token_fail")
+        tokens = token_resp.json()
+        info = await cx.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        email = info.json().get("email") if info.status_code == 200 else None
+
+    await db.google_tokens.update_one(
+        {"user_id": user_id},
+        {"$set": {
+            "user_id": user_id,
+            "access_token": tokens.get("access_token"),
+            "refresh_token": tokens.get("refresh_token"),
+            "expiry": tokens.get("expires_in"),
+            "email": email,
+            "updated_at": now_iso(),
+        }},
+        upsert=True,
+    )
+    return RedirectResponse(f"{FRONTEND_URL}/plan?google=ok")
+
+
+@api.post("/calendar/disconnect")
+async def calendar_disconnect(user: dict = Depends(get_current_user)):
+    await db.google_tokens.delete_one({"user_id": user["user_id"]})
+    return {"ok": True}
+
+
+@api.get("/calendar/events")
+async def list_calendar_events(
+    time_min: Optional[str] = None,
+    time_max: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    creds = await _get_google_creds(user["user_id"])
+    if not creds:
+        raise HTTPException(400, "Google Calendar not connected")
+    from googleapiclient.discovery import build
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    try:
+        result = service.events().list(
+            calendarId="primary",
+            timeMin=time_min or datetime.now(timezone.utc).isoformat(),
+            timeMax=time_max,
+            maxResults=250,
+            singleEvents=True,
+            orderBy="startTime",
+        ).execute()
+        return result.get("items", [])
+    except Exception as e:
+        raise HTTPException(500, f"Calendar API error: {e}")
+
+
+class CalendarEventIn(BaseModel):
+    title: str
+    start: str  # ISO datetime or YYYY-MM-DD for all-day
+    end: Optional[str] = None
+    description: Optional[str] = ""
+    all_day: bool = False
+
+
+def _build_event_body(data: CalendarEventIn):
+    body = {"summary": data.title, "description": data.description or ""}
+    if data.all_day:
+        body["start"] = {"date": data.start[:10]}
+        body["end"] = {"date": (data.end or data.start)[:10]}
+    else:
+        body["start"] = {"dateTime": data.start, "timeZone": "Europe/Amsterdam"}
+        body["end"] = {"dateTime": data.end or data.start, "timeZone": "Europe/Amsterdam"}
+    return body
+
+
+@api.post("/calendar/events")
+async def create_calendar_event(data: CalendarEventIn, user: dict = Depends(get_current_user)):
+    creds = await _get_google_creds(user["user_id"])
+    if not creds:
+        raise HTTPException(400, "Google Calendar not connected")
+    from googleapiclient.discovery import build
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    try:
+        return service.events().insert(calendarId="primary", body=_build_event_body(data)).execute()
+    except Exception as e:
+        raise HTTPException(500, f"Could not create event: {e}")
+
+
+@api.put("/calendar/events/{event_id}")
+async def update_calendar_event(event_id: str, data: CalendarEventIn, user: dict = Depends(get_current_user)):
+    creds = await _get_google_creds(user["user_id"])
+    if not creds:
+        raise HTTPException(400, "Google Calendar not connected")
+    from googleapiclient.discovery import build
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    try:
+        return service.events().update(calendarId="primary", eventId=event_id, body=_build_event_body(data)).execute()
+    except Exception as e:
+        raise HTTPException(500, f"Could not update event: {e}")
+
+
+@api.delete("/calendar/events/{event_id}")
+async def delete_calendar_event(event_id: str, user: dict = Depends(get_current_user)):
+    creds = await _get_google_creds(user["user_id"])
+    if not creds:
+        raise HTTPException(400, "Google Calendar not connected")
+    from googleapiclient.discovery import build
+    service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    try:
+        service.events().delete(calendarId="primary", eventId=event_id).execute()
+        return {"ok": True}
+    except Exception as e:
+        raise HTTPException(500, f"Could not delete event: {e}")
 
 
 # ---------- Health ----------
