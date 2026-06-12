@@ -317,8 +317,9 @@ function BackupTab() {
       const token = getAuthToken();
       const fd = new FormData();
       fd.append("file", file);
-      const url = `${api.defaults.baseURL}/export/restore?password=${encodeURIComponent(restorePwd)}&mode=${restoreMode}`;
-      const res = await fetch(url, {
+      fd.append("password", restorePwd);
+      fd.append("mode", restoreMode);
+      const res = await fetch(`${api.defaults.baseURL}/export/restore`, {
         method: "POST",
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: fd,

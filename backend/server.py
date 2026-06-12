@@ -15,7 +15,8 @@ import requests
 from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional, Literal
 
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, Query, UploadFile, File, Header
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, Query, UploadFile, File, Header, Form
+from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
@@ -385,8 +386,13 @@ async def login(data: LoginIn, request: Request, response: Response):
     # 2FA challenge if enrolled
     if user.get("totp_enabled"):
         if not data.totp:
-            # Tell the frontend a 2FA code is required (still 401 — token NOT issued)
-            raise HTTPException(status_code=401, detail="2FA code required", headers={"X-2FA": "required"})
+            # Structured response so the frontend can switch into the 2FA prompt
+            # without parsing a free-text detail string.
+            return JSONResponse(
+                status_code=401,
+                content={"needs_2fa": True, "detail": "2FA code required"},
+                headers={"X-2FA": "required"},
+            )
         if not await _verify_totp_or_backup(user, data.totp):
             _record_auth_failure(request)
             await log_event(db, user["user_id"], "2fa_challenge_fail", request=request)
@@ -558,15 +564,20 @@ async def export_encrypted(data: BackupExportIn, request: Request, user: dict = 
 async def restore_encrypted(
     request: Request,
     file: UploadFile = File(...),
-    password: str = Query(...),
-    mode: str = Query("merge", regex="^(merge|replace)$"),
+    password: str = Form(...),
+    mode: str = Form("merge"),
     user: dict = Depends(get_current_user),
 ):
     """Restore from an Atlas .atlas backup file.
 
     - mode=merge   → upsert; existing docs with the same id are overwritten by the backup.
     - mode=replace → DELETE all existing user rows first, then insert from backup.
+
+    Password is passed as a multipart form field (NOT a query string) so it never
+    appears in proxy/access logs.
     """
+    if mode not in ("merge", "replace"):
+        raise HTTPException(400, "mode must be 'merge' or 'replace'")
     import json as _json
     blob = await file.read()
     try:
@@ -734,7 +745,7 @@ async def update_account(account_id: str, data: AccountIn, user: dict = Depends(
 
 
 @api.delete("/accounts/{account_id}")
-async def delete_account(account_id: str, user: dict = Depends(get_current_user)):
+async def delete_account_resource(account_id: str, user: dict = Depends(get_current_user)):
     await db.accounts.delete_one({"id": account_id, "user_id": user["user_id"]})
     await db.transactions.delete_many({"account_id": account_id, "user_id": user["user_id"]})
     return {"ok": True}

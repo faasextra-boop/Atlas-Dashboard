@@ -183,7 +183,8 @@ class TestBackup:
         r = requests.post(f"{API}/export/encrypted", headers=_h(tok), json={"password": "rightpass1"})
         blob = r.content
         files = {"file": ("b.atlas", blob, "application/octet-stream")}
-        r = requests.post(f"{API}/export/restore?password=wrongpass1&mode=merge", headers=_h(tok), files=files)
+        r = requests.post(f"{API}/export/restore", headers=_h(tok), files=files,
+                          data={"password": "wrongpass1", "mode": "merge"})
         assert r.status_code == 400
         assert "rong password" in r.text or "corrupt" in r.text.lower()
 
@@ -196,7 +197,8 @@ class TestBackup:
         # delete account; restore merge should bring it back
         requests.delete(f"{API}/accounts/{a['id']}", headers=_h(tok))
         files = {"file": ("b.atlas", blob, "application/octet-stream")}
-        r = requests.post(f"{API}/export/restore?password=rightpass1&mode=merge", headers=_h(tok), files=files)
+        r = requests.post(f"{API}/export/restore", headers=_h(tok), files=files,
+                          data={"password": "rightpass1", "mode": "merge"})
         assert r.status_code == 200, r.text
         accs = requests.get(f"{API}/accounts", headers=_h(tok)).json()
         assert any(x["id"] == a["id"] for x in accs)
@@ -204,7 +206,8 @@ class TestBackup:
         requests.post(f"{API}/accounts", headers=_h(tok),
                       json={"name": "Extra", "type": "cash", "balance": 5}).json()
         files = {"file": ("b.atlas", blob, "application/octet-stream")}
-        r = requests.post(f"{API}/export/restore?password=rightpass1&mode=replace", headers=_h(tok), files=files)
+        r = requests.post(f"{API}/export/restore", headers=_h(tok), files=files,
+                          data={"password": "rightpass1", "mode": "replace"})
         assert r.status_code == 200, r.text
         accs = requests.get(f"{API}/accounts", headers=_h(tok)).json()
         names = [x["name"] for x in accs]

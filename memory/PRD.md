@@ -10,6 +10,17 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - **Auth**: JWT (email/password, bcrypt) + Emergent Google Auth. **Strict re-login**: JWT stored in `sessionStorage` + `Authorization: Bearer` header, no auth cookies. Re-auth required every browser session.
 - **AI**: Claude Sonnet 4.5 (`claude-sonnet-4-5-20250929`) via Emergent Universal LLM Key
 
+## What's been implemented (v1.9 — 2026-02-12)
+
+### v1.9 (privacy hardening: 2FA + encrypted backups + audit log + account deletion — 2026-02-12)
+- **Two-factor authentication (TOTP)**. New endpoints `/auth/2fa/{status,enroll,verify,disable}`. Enroll returns a Google-Authenticator-compatible `otpauth://` URI + an embedded base64 QR PNG + the raw secret. Verify activates 2FA and returns 10 one-time backup codes (bcrypt-hashed at rest, stored in `users.totp_backup_hashes`). Login challenges TOTP with the new `data.totp` field; if missing, server returns `{"needs_2fa": true}` (401) so the frontend can switch into the prompt cleanly. Backup codes are single-use (one bcrypt hash removed per successful use). TOTP secrets are Fernet-encrypted at rest via `FIELD_ENCRYPTION_KEY`.
+- **Encrypted local backup / restore.** New `crypto_utils.encrypt_backup()` / `decrypt_backup()` (Fernet + PBKDF2-SHA256 480k iters, OWASP 2023 baseline) on top of the per-user collections. Endpoints `POST /export/encrypted` (returns `.atlas` binary attachment beginning `ATLASv1` + 16-byte salt + Fernet token) and `POST /export/restore` (multipart `file` + form fields `password` + `mode=merge|replace` — moved off the query string so the password never lands in proxy logs).
+- **Per-user audit log**. New `audit_log` collection + `audit.log_event()` helper. Captures the event, label, IP (x-forwarded-for aware), user-agent (≤200 chars), and ISO timestamp. Capped at 1000 events per user (oldest pruned on insert). Tracked events: `login_ok`, `login_fail`, `register`, `2fa_enroll`, `2fa_disable`, `2fa_challenge_fail`, `password_change`, `export_encrypted`, `restore_encrypted`. Exposed via `GET /api/audit?limit=…`.
+- **Password change** via `POST /auth/password` (rejects wrong current pw 401, rejects <8 char new pw 400).
+- **Account deletion** via `DELETE /api/auth/account` (requires password + literal "DELETE" confirmation; wipes every user-owned collection including google_tokens, audit_log, and the user record itself). Renamed account-resource delete to `delete_account_resource()` to avoid the Python name shadowing the testing agent flagged.
+- **Frontend `SecurityPanel`** in Settings with 5 tabs: Two-factor, Password, Encrypted backup (export + restore), Activity log, Danger zone (delete account). Login page auto-shows the TOTP input when the backend returns `needs_2fa:true`.
+- **Critical bug caught + fixed by testing agent**: `_verify_totp_or_backup` was using `asyncio.create_task(motor.update_one(...))` which silently broke backup-code consumption. Now `async`+`await`ed correctly. Regression covered by 23 pytest cases in `tests/test_atlas_v3.py` (100% passing).
+
 ## What's been implemented (v1.8 — 2026-02-12)
 
 ### v1.8 (holdings UX, encryption, rate-limit, local self-host — 2026-02-12)

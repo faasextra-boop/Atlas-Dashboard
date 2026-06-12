@@ -40,8 +40,8 @@ export default function Login() {
       }
       navigate("/dashboard");
     } catch (err) {
-      const detail = err?.response?.data?.detail || "";
-      if (detail.toLowerCase().includes("2fa")) {
+      const resp = err?.response?.data || {};
+      if (resp.needs_2fa) {
         if (!needs2fa) {
           setNeeds2fa(true);
           toast.info("Enter your 6-digit code from your authenticator app");
