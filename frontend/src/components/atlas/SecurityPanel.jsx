@@ -5,7 +5,7 @@ import { apiErr } from "@/lib/format";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   ShieldCheck, ShieldOff, KeyRound, Download, Upload, Trash2,
-  Clock, Copy,
+  Clock, Copy, Monitor, Smartphone, Tablet, LogOut,
 } from "lucide-react";
 
 // ---------------------------------------------------------------------
@@ -30,6 +30,7 @@ export default function SecurityPanel() {
         {[
           { k: "2fa", l: "Two-factor" },
           { k: "password", l: "Password" },
+          { k: "devices", l: "Devices" },
           { k: "backup", l: "Encrypted backup" },
           { k: "audit", l: "Activity log" },
           { k: "danger", l: "Danger zone" },
@@ -47,6 +48,7 @@ export default function SecurityPanel() {
 
       {tab === "2fa" && <TwoFactorTab />}
       {tab === "password" && <PasswordTab />}
+      {tab === "devices" && <DevicesTab />}
       {tab === "backup" && <BackupTab />}
       {tab === "audit" && <AuditTab />}
       {tab === "danger" && <DangerTab />}
@@ -383,6 +385,121 @@ function BackupTab() {
           <Upload size={14} /> {busy ? "Restoring…" : "Restore"}
         </button>
       </form>
+    </div>
+  );
+}
+
+// Tiny device-class icon
+function DeviceIcon({ ua }) {
+  const s = (ua || "").toLowerCase();
+  if (s.includes("iphone") || s.includes("android")) return <Smartphone size={16} className="text-muted-foreground" />;
+  if (s.includes("ipad") || s.includes("tablet")) return <Tablet size={16} className="text-muted-foreground" />;
+  return <Monitor size={16} className="text-muted-foreground" />;
+}
+
+// ----------------- Devices / active sessions -----------------
+function DevicesTab() {
+  const { logout } = useAuth();
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/sessions");
+      setItems(Array.isArray(data) ? data : []);
+    } catch (e) { toast.error(apiErr(e)); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const revokeOne = async (sess) => {
+    if (sess.is_current) {
+      if (!window.confirm("This is the device you're on right now. Revoke and sign out?")) return;
+    }
+    setBusy(sess.sid);
+    try {
+      await api.post(`/sessions/${sess.sid}/revoke`);
+      if (sess.is_current) {
+        await logout();
+        window.location.replace("/login");
+        return;
+      }
+      toast.success("Device revoked");
+      load();
+    } catch (e) { toast.error(apiErr(e)); }
+    finally { setBusy(null); }
+  };
+
+  const revokeOthers = async () => {
+    if (!window.confirm("Sign out every other device? You'll stay signed in here.")) return;
+    setBusy("others");
+    try {
+      const { data } = await api.post("/sessions/revoke_others");
+      toast.success(`Signed out ${data.revoked} other ${data.revoked === 1 ? "device" : "devices"}`);
+      load();
+    } catch (e) { toast.error(apiErr(e)); }
+    finally { setBusy(null); }
+  };
+
+  const Icon = DeviceIcon;
+
+  return (
+    <div className="glass rounded-3xl p-6 space-y-4">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <div className="font-semibold flex items-center gap-2"><Monitor size={16} /> Active devices</div>
+          <p className="text-sm text-muted-foreground mt-1">
+            Every browser/device you&apos;re signed in on. Sessions last 16 hours.
+          </p>
+        </div>
+        {items.filter((x) => !x.is_current).length > 0 && (
+          <button
+            data-testid="revoke-others-btn"
+            onClick={revokeOthers}
+            disabled={busy === "others"}
+            className="px-3 py-1.5 rounded-full border border-border text-xs font-medium hover:bg-foreground/5 flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <LogOut size={12} /> {busy === "others" ? "Signing out…" : "Sign out other devices"}
+          </button>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="py-6 text-sm text-muted-foreground text-center">Loading…</div>
+      ) : items.length === 0 ? (
+        <div className="py-6 text-sm text-muted-foreground text-center">No active devices.</div>
+      ) : (
+        <ul className="divide-y divide-border/40">
+          {items.map((s) => (
+            <li key={s.sid} data-testid={`device-${s.sid}`} className="py-3 flex items-center gap-3">
+              <Icon ua={s.user_agent} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium flex items-center gap-2">
+                  {s.device_label || "Unknown device"}
+                  {s.is_current && (
+                    <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#30D158]/15 text-[#30D158] border border-[#30D158]/30">
+                      This device
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  {s.ip ? `IP ${s.ip} · ` : ""}signed in {fmtTime(s.created_at)} · last active {fmtTime(s.last_seen_at)}
+                </div>
+              </div>
+              <button
+                data-testid={`revoke-${s.sid}`}
+                onClick={() => revokeOne(s)}
+                disabled={busy === s.sid}
+                className="px-3 py-1.5 rounded-full text-xs font-medium hover:bg-[#FF453A]/10 text-[#FF453A] disabled:opacity-50"
+              >
+                {busy === s.sid ? "Revoking…" : (s.is_current ? "Sign out" : "Revoke")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

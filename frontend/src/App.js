@@ -31,8 +31,10 @@ function AuthCallback() {
       try {
         const { data } = await api.post("/auth/session", { session_id: sid });
         if (data?.access_token) {
-          // Store strict-session JWT (cleared when browser closes)
-          sessionStorage.setItem("atlas-auth-token", data.access_token);
+          // Store 16-hour session JWT in localStorage (handled by lib/api setAuthToken)
+          const exp = Date.now() + 16 * 60 * 60 * 1000;
+          localStorage.setItem("atlas-auth-token", data.access_token);
+          localStorage.setItem("atlas-auth-expiry", String(exp));
         }
         window.location.replace("/dashboard");
       } catch {

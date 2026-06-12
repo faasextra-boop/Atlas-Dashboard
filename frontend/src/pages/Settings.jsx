@@ -1,9 +1,6 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { usePrefs } from "@/contexts/PrefsContext";
-import { api } from "@/lib/api";
-import { toast } from "sonner";
-import { Sparkles } from "lucide-react";
 import CategoryManager from "@/components/atlas/CategoryManager";
 import SecurityPanel from "@/components/atlas/SecurityPanel";
 import { SUPPORTED_CURRENCIES } from "@/lib/format";
@@ -12,13 +9,6 @@ export default function Settings() {
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const { prefs, update, currency } = usePrefs();
-
-  const reseed = async () => {
-    try {
-      await api.post("/seed/demo");
-      toast.success("Demo loaded (if empty)");
-    } catch { toast.error("Could not seed"); }
-  };
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -96,14 +86,6 @@ export default function Settings() {
             className="w-28 px-3 py-2 rounded-full bg-secondary/40 border border-border text-sm tabular"
           />
         </div>
-      </div>
-
-      <div className="glass rounded-3xl p-6 flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <div className="font-semibold flex items-center gap-2"><Sparkles size={16} /> Try demo data</div>
-          <div className="text-sm text-muted-foreground">Loads a sample Dutch student profile (skipped if you have accounts).</div>
-        </div>
-        <button onClick={reseed} className="px-4 py-2.5 rounded-full bg-foreground text-background font-medium text-sm">Load demo</button>
       </div>
 
       <div className="glass rounded-3xl p-6">

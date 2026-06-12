@@ -7,7 +7,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import NotificationsBell from "@/components/atlas/NotificationsBell";
-import useIdleLogout from "@/hooks/useIdleLogout";
 
 const NAV = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -26,15 +25,6 @@ export default function AppShell({ children }) {
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-
-  // Strict 20-minute idle auto-logout
-  useIdleLogout({
-    timeoutMs: 20 * 60 * 1000,
-    onIdle: async () => {
-      await logout();
-      navigate("/login", { replace: true });
-    },
-  });
 
   const onLogout = async () => {
     await logout();

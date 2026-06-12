@@ -10,6 +10,34 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - **Auth**: JWT (email/password, bcrypt) + Emergent Google Auth. **Strict re-login**: JWT stored in `sessionStorage` + `Authorization: Bearer` header, no auth cookies. Re-auth required every browser session.
 - **AI**: Claude Sonnet 4.5 (`claude-sonnet-4-5-20250929`) via Emergent Universal LLM Key
 
+## What's been implemented (v1.11 — 2026-02-12)
+
+### v1.11 (device-aware sessions — 2026-02-12)
+- **Device-aware sessions**. Every JWT now embeds a `sid` that maps to a row in the new `device_sessions` collection (sid, user_id, ip, user_agent, device_label, created_at, last_seen_at, expires_at, revoked).
+- **`get_current_user`** now validates the session is non-revoked + refreshes `last_seen_at`, and stashes the `sid` in `request.state.sid` so endpoints know which row is "current".
+- **New endpoints**: `GET /api/sessions` (lists active sessions with `is_current` flag), `POST /api/sessions/{sid}/revoke`, `POST /api/sessions/revoke_others`. Logout also revokes the current session's sid.
+- **User-agent → friendly label** via tiny `_ua_label()` helper (e.g. `Safari on iPhone`, `Chrome on Mac`).
+- **Frontend `Devices` tab** in `SecurityPanel`: icon (phone/tablet/laptop) + label + IP + signed-in timestamp + last-active + per-row Revoke/Sign-out, plus a "Sign out other devices" CTA when >1 session exists. "This device" green badge highlights the current row. Revoking your own session signs you out and redirects to `/login`. New audit-log events `session_revoked` and `sessions_revoked_others`.
+- **Pytest coverage**: 6 new `TestDeviceSessions` cases in `test_atlas_v3.py` (current-session flagging, second-device login, individual revoke kills the other token, revoke_others keeps current, logout revokes current sid, endpoints require Bearer). Full suite: 29/29 passing.
+- **`device_sessions`** added to the wiping list in account deletion.
+- **Frontend smoke test** confirmed visually: "Chrome on Linux" row with "THIS DEVICE" green badge, IP and timestamps shown, Sign-out button present.
+
+## What's been implemented (v1.10 — 2026-02-12)
+
+### v1.10 (16-hour sessions, demo-data removed, unified README — 2026-02-12)
+- **16-hour rolling sessions** replacing strict-per-browser-open re-login. Backend `create_access_token` now issues JWTs with `SESSION_HOURS = 16` expiry. Frontend stores token + expiry timestamp in `localStorage` (`atlas-auth-token`, `atlas-auth-expiry`); `lib/api.js#getAuthToken` returns null & clears storage once `Date.now() > expiry`. Closing the browser no longer signs the user out, but a stolen device after 16 h is automatically locked.
+- **Removed the 20-minute idle auto-logout** (`useIdleLogout` hook still exists in repo but no longer wired into `AppShell`). Conflicted with the new "log in once a day" model.
+- **Removed the "Try demo data / Load demo" Settings card** and its `reseed` handler. (`POST /api/seed/demo` is still in the backend for first-account auto-seed but not exposed in UI.)
+- **README completely rewritten** as a single, unified guide with five clearly labelled parts:
+  - Part A: Push to GitHub (built-in button or manual)
+  - Part B: Run on your own laptop (Docker, fully local, zero cloud)
+  - Part C: Cloud host (Render + Netlify + MongoDB Atlas)
+  - Part D: First-run checklist (sign up → enable 2FA → download encrypted backup → import statements → connect calendar)
+  - Part E: Security model
+  - Part F: Troubleshooting table
+- `FIELD_ENCRYPTION_KEY` and `JWT_SECRET` generation commands documented inline for both local and cloud paths.
+- Explicit "no admin password reset" + "lost backup password = unrecoverable" warnings.
+
 ## What's been implemented (v1.9 — 2026-02-12)
 
 ### v1.9 (privacy hardening: 2FA + encrypted backups + audit log + account deletion — 2026-02-12)

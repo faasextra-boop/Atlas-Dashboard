@@ -177,13 +177,64 @@ def verify_password(pw: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, email: str) -> str:
+SESSION_HOURS = 16  # how long a JWT is valid; user re-authenticates after this window
+
+
+def _ua_label(user_agent: str) -> str:
+    """Cheap user-agent → human label. Avoids pulling in a heavy UA parser."""
+    if not user_agent:
+        return "Unknown device"
+    ua = user_agent
+    # OS
+    if "iPhone" in ua: os_ = "iPhone"
+    elif "iPad" in ua: os_ = "iPad"
+    elif "Android" in ua: os_ = "Android"
+    elif "Mac OS X" in ua or "Macintosh" in ua: os_ = "Mac"
+    elif "Windows" in ua: os_ = "Windows"
+    elif "Linux" in ua: os_ = "Linux"
+    elif "CrOS" in ua: os_ = "ChromeOS"
+    else: os_ = "Unknown OS"
+    # Browser
+    if "Edg/" in ua: br = "Edge"
+    elif "OPR/" in ua or "Opera" in ua: br = "Opera"
+    elif "Firefox/" in ua: br = "Firefox"
+    elif "Chrome/" in ua and "Chromium" not in ua: br = "Chrome"
+    elif "Safari/" in ua: br = "Safari"
+    elif "HeadlessChrome" in ua: br = "Headless Chrome"
+    else: br = "Browser"
+    return f"{br} on {os_}"
+
+
+async def _create_device_session(user_id: str, request: Request) -> str:
+    """Create a new device-session row and return its sid (embedded in the JWT)."""
+    sid = f"sess_{uuid.uuid4().hex[:16]}"
+    fwd = request.headers.get("x-forwarded-for")
+    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else None)
+    ua = (request.headers.get("user-agent") or "")[:300]
+    now = now_iso()
+    await db.device_sessions.insert_one({
+        "sid": sid,
+        "user_id": user_id,
+        "ip": ip,
+        "user_agent": ua,
+        "device_label": _ua_label(ua),
+        "revoked": False,
+        "created_at": now,
+        "last_seen_at": now,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)).isoformat(),
+    })
+    return sid
+
+
+def create_access_token(user_id: str, email: str, sid: Optional[str] = None) -> str:
     payload = {
         "sub": user_id,
         "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=24),
+        "exp": datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS),
         "type": "access",
     }
+    if sid:
+        payload["sid"] = sid
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
 
 
@@ -215,9 +266,22 @@ async def get_current_user(request: Request) -> dict:
         try:
             payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO])
             if payload.get("type") == "access":
+                # Validate device-session if this token carries one
+                sid = payload.get("sid")
+                if sid:
+                    sess = await db.device_sessions.find_one({"sid": sid, "user_id": payload["sub"]}, {"_id": 0})
+                    if not sess or sess.get("revoked"):
+                        raise HTTPException(status_code=401, detail="Session revoked")
+                    # Refresh last_seen_at on a best-effort basis (no IP / UA churn — only timestamp)
+                    await db.device_sessions.update_one(
+                        {"sid": sid}, {"$set": {"last_seen_at": now_iso()}}
+                    )
+                    request.state.sid = sid  # so endpoints can identify "current device"
                 user = await db.users.find_one({"user_id": payload["sub"]}, {"_id": 0, "password_hash": 0})
                 if user:
                     return user
+        except HTTPException:
+            raise
         except jwt.PyJWTError:
             pass
 
@@ -366,7 +430,8 @@ async def register(data: RegisterIn, request: Request, response: Response):
     }
     await db.users.insert_one(user_doc)
     await seed_user_defaults(user_id)
-    token = create_access_token(user_id, email)
+    sid = await _create_device_session(user_id, request)
+    token = create_access_token(user_id, email, sid=sid)
     set_auth_cookie(response, token)
     await log_event(db, user_id, "register", request=request)
     return {"user_id": user_id, "email": email, "name": user_doc["name"], "provider": "email", "access_token": token}
@@ -399,7 +464,8 @@ async def login(data: LoginIn, request: Request, response: Response):
             raise HTTPException(status_code=401, detail="Invalid 2FA code")
 
     await seed_user_defaults(user["user_id"])
-    token = create_access_token(user["user_id"], email)
+    sid = await _create_device_session(user["user_id"], request)
+    token = create_access_token(user["user_id"], email, sid=sid)
     set_auth_cookie(response, token)
     await log_event(db, user["user_id"], "login_ok", request=request)
     return {
@@ -624,7 +690,7 @@ async def delete_account(data: AccountDeleteIn, request: Request, user: dict = D
         raise HTTPException(401, "Wrong password")
     uid = user["user_id"]
     # Wipe every user-owned collection
-    for coll in _USER_COLLECTIONS + ["google_tokens", "user_sessions", "oauth_states", "audit_log"]:
+    for coll in _USER_COLLECTIONS + ["google_tokens", "user_sessions", "device_sessions", "oauth_states", "audit_log"]:
         try:
             await db[coll].delete_many({"user_id": uid})
         except Exception:
@@ -694,7 +760,7 @@ async def google_session(request: Request, response: Response):
         "name": data.get("name"),
         "picture": data.get("picture"),
         "provider": "google",
-        "access_token": create_access_token(user_id, email),
+        "access_token": create_access_token(user_id, email, sid=await _create_device_session(user_id, request)),
     }
 
 
@@ -708,8 +774,72 @@ async def logout(request: Request, response: Response):
     st = request.cookies.get("session_token")
     if st:
         await db.user_sessions.delete_one({"session_token": st})
+    # Also revoke the current device-session (if the JWT carried a sid)
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        try:
+            payload = jwt.decode(auth[7:], JWT_SECRET, algorithms=[JWT_ALGO])
+            sid = payload.get("sid")
+            if sid:
+                await db.device_sessions.update_one(
+                    {"sid": sid}, {"$set": {"revoked": True, "revoked_at": now_iso(), "revoked_reason": "logout"}}
+                )
+        except jwt.PyJWTError:
+            pass
     clear_auth_cookie(response)
     return {"ok": True}
+
+
+# ---------- Device-aware sessions ----------
+@api.get("/sessions")
+async def list_sessions(request: Request, user: dict = Depends(get_current_user)):
+    """List the user's active (non-revoked, non-expired) device sessions."""
+    current_sid = getattr(request.state, "sid", None)
+    now = datetime.now(timezone.utc)
+    rows = await db.device_sessions.find(
+        {"user_id": user["user_id"], "revoked": {"$ne": True}}, {"_id": 0}
+    ).sort("last_seen_at", -1).to_list(200)
+    out = []
+    for r in rows:
+        # Filter out expired sessions
+        exp = r.get("expires_at")
+        if exp and isinstance(exp, str):
+            try:
+                if datetime.fromisoformat(exp) < now:
+                    continue
+            except Exception:
+                pass
+        r["is_current"] = (r.get("sid") == current_sid)
+        out.append(r)
+    return out
+
+
+@api.post("/sessions/{sid}/revoke")
+async def revoke_session(sid: str, request: Request, user: dict = Depends(get_current_user)):
+    sess = await db.device_sessions.find_one({"sid": sid, "user_id": user["user_id"]}, {"_id": 0})
+    if not sess:
+        raise HTTPException(404, "Session not found")
+    await db.device_sessions.update_one(
+        {"sid": sid, "user_id": user["user_id"]},
+        {"$set": {"revoked": True, "revoked_at": now_iso(), "revoked_reason": "user_revoke"}},
+    )
+    await log_event(db, user["user_id"], "session_revoked", request=request, detail=sess.get("device_label", "")[:80])
+    return {"ok": True}
+
+
+@api.post("/sessions/revoke_others")
+async def revoke_other_sessions(request: Request, user: dict = Depends(get_current_user)):
+    """Revoke every session except the one making this request. Great for the
+    "Sign me out of all other devices" button."""
+    current_sid = getattr(request.state, "sid", None)
+    q = {"user_id": user["user_id"], "revoked": {"$ne": True}}
+    if current_sid:
+        q["sid"] = {"$ne": current_sid}
+    result = await db.device_sessions.update_many(
+        q, {"$set": {"revoked": True, "revoked_at": now_iso(), "revoked_reason": "revoke_others"}}
+    )
+    await log_event(db, user["user_id"], "sessions_revoked_others", request=request, detail=f"{result.modified_count} sessions")
+    return {"ok": True, "revoked": result.modified_count}
 
 
 # ---------- Accounts ----------

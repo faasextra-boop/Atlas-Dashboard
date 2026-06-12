@@ -31,6 +31,8 @@ EVENT_KINDS = {
     "export_encrypted": "Encrypted backup downloaded",
     "restore_encrypted": "Encrypted backup restored",
     "account_delete": "Account deleted",
+    "session_revoked": "Device session revoked",
+    "sessions_revoked_others": "Signed out other devices",
     "holding_added": "Investment holding added",
     "holding_deleted": "Investment holding deleted",
     "transaction_imported": "Transactions imported",

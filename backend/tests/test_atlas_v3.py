@@ -253,3 +253,87 @@ class TestAuthz:
     def test_requires_bearer(self, method, path, kwargs):
         r = requests.request(method, f"{API}{path}", **kwargs)
         assert r.status_code == 401, f"{method} {path} -> {r.status_code}"
+
+
+# ---------- Device-aware sessions ----------
+class TestDeviceSessions:
+    def test_list_sessions_marks_current(self):
+        email, pwd, tok, _ = _new_user()
+        r = requests.get(f"{API}/sessions", headers=_h(tok))
+        assert r.status_code == 200
+        rows = r.json()
+        assert len(rows) >= 1
+        cur = [x for x in rows if x.get("is_current")]
+        assert len(cur) == 1
+        assert "device_label" in cur[0]
+
+    def test_second_login_creates_second_session(self):
+        email, pwd, t1, _ = _new_user()
+        # Pretend to be a different browser
+        r = requests.post(
+            f"{API}/auth/login",
+            json={"email": email, "password": pwd},
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/537.36 Chrome/120"},
+        )
+        assert r.status_code == 200
+        t2 = r.json()["access_token"]
+        # Each token sees itself as current; combined list has both.
+        s1 = requests.get(f"{API}/sessions", headers=_h(t1)).json()
+        s2 = requests.get(f"{API}/sessions", headers=_h(t2)).json()
+        assert any(x["is_current"] for x in s1)
+        assert any(x["is_current"] for x in s2)
+        # T1's "current" must NOT be T2's "current"
+        cur1 = [x["sid"] for x in s1 if x["is_current"]][0]
+        cur2 = [x["sid"] for x in s2 if x["is_current"]][0]
+        assert cur1 != cur2
+        assert len(s1) >= 2
+
+    def test_revoke_other_session_kills_its_token(self):
+        email, pwd, t1, _ = _new_user()
+        r = requests.post(f"{API}/auth/login", json={"email": email, "password": pwd})
+        t2 = r.json()["access_token"]
+        s1 = requests.get(f"{API}/sessions", headers=_h(t1)).json()
+        other_sid = [x["sid"] for x in s1 if not x["is_current"]][0]
+        rr = requests.post(f"{API}/sessions/{other_sid}/revoke", headers=_h(t1))
+        assert rr.status_code == 200
+        # t2 must now be 401
+        me = requests.get(f"{API}/auth/me", headers=_h(t2))
+        assert me.status_code == 401
+        # t1 still works
+        me1 = requests.get(f"{API}/auth/me", headers=_h(t1))
+        assert me1.status_code == 200
+
+    def test_revoke_others_keeps_current(self):
+        email, pwd, t1, _ = _new_user()
+        requests.post(f"{API}/auth/login", json={"email": email, "password": pwd})
+        requests.post(f"{API}/auth/login", json={"email": email, "password": pwd})
+        # Should have at least 3 sessions
+        before = requests.get(f"{API}/sessions", headers=_h(t1)).json()
+        assert len(before) >= 3
+        r = requests.post(f"{API}/sessions/revoke_others", headers=_h(t1))
+        assert r.status_code == 200
+        assert r.json()["revoked"] >= 2
+        # Only the current one remains
+        after = requests.get(f"{API}/sessions", headers=_h(t1)).json()
+        assert len(after) == 1
+        assert after[0]["is_current"] is True
+        # And t1 still works
+        me1 = requests.get(f"{API}/auth/me", headers=_h(t1))
+        assert me1.status_code == 200
+
+    def test_logout_revokes_current_session(self):
+        email, pwd, t1, _ = _new_user()
+        rr = requests.post(f"{API}/auth/logout", headers=_h(t1))
+        assert rr.status_code == 200
+        # Token can't be reused
+        me = requests.get(f"{API}/auth/me", headers=_h(t1))
+        assert me.status_code == 401
+
+    def test_revoke_endpoints_require_bearer(self):
+        for method, path, kwargs in [
+            ("GET", "/sessions", {}),
+            ("POST", "/sessions/sess_x/revoke", {}),
+            ("POST", "/sessions/revoke_others", {}),
+        ]:
+            r = requests.request(method, f"{API}{path}", **kwargs)
+            assert r.status_code == 401, f"{method} {path} -> {r.status_code}"
