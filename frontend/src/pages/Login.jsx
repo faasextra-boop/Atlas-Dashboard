@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { apiErr } from "@/lib/format";
 import { Eye, EyeOff } from "lucide-react";
@@ -19,6 +20,25 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [needs2fa, setNeeds2fa] = useState(false);
   const [totp, setTotp] = useState("");
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
+
+  const onForgot = async (e) => {
+    e.preventDefault();
+    if (forgotBusy) return;
+    setForgotBusy(true);
+    try {
+      await api.post("/auth/forgot-password", { email: forgotEmail || email });
+      toast.success("If that email is registered, a reset link is on its way.");
+      setForgotOpen(false);
+      setForgotEmail("");
+    } catch (err) {
+      toast.error(apiErr(err));
+    } finally {
+      setForgotBusy(false);
+    }
+  };
 
   const onGoogle = () => {
     // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
@@ -186,23 +206,73 @@ export default function Login() {
             </button>
           </form>
 
-          <div className="mt-6 text-sm text-muted-foreground">
-            {mode === "signin" ? (
-              <>New here?{" "}
-                <button data-testid="toggle-signup" onClick={() => setMode("signup")} className="text-foreground font-medium hover:underline">
-                  Create an account
-                </button>
-              </>
-            ) : (
-              <>Already have an account?{" "}
-                <button data-testid="toggle-signin" onClick={() => setMode("signin")} className="text-foreground font-medium hover:underline">
-                  Sign in
-                </button>
-              </>
+          <div className="mt-6 text-sm text-muted-foreground flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              {mode === "signin" ? (
+                <>New here?{" "}
+                  <button data-testid="toggle-signup" onClick={() => setMode("signup")} className="text-foreground font-medium hover:underline">
+                    Create an account
+                  </button>
+                </>
+              ) : (
+                <>Already have an account?{" "}
+                  <button data-testid="toggle-signin" onClick={() => setMode("signin")} className="text-foreground font-medium hover:underline">
+                    Sign in
+                  </button>
+                </>
+              )}
+            </div>
+            {mode === "signin" && (
+              <button
+                data-testid="forgot-password-link"
+                onClick={() => { setForgotEmail(email); setForgotOpen(true); }}
+                className="text-foreground/80 hover:text-foreground hover:underline"
+              >
+                Forgot password?
+              </button>
             )}
           </div>
         </div>
       </div>
+
+      {forgotOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-foreground/10 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setForgotOpen(false)}
+        >
+          <form
+            onSubmit={onForgot}
+            onClick={(e) => e.stopPropagation()}
+            className="glass rounded-3xl p-7 w-full max-w-md space-y-4"
+          >
+            <h2 className="font-display text-2xl font-bold">Reset your password</h2>
+            <p className="text-sm text-muted-foreground">
+              Enter the email you signed up with. If it's registered, we'll send you a link to reset your password.
+              The link expires in 30 minutes.
+            </p>
+            <input
+              data-testid="forgot-email-input"
+              type="email"
+              required
+              placeholder="you@example.com"
+              value={forgotEmail}
+              onChange={(e) => setForgotEmail(e.target.value)}
+              className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setForgotOpen(false)} className="px-4 py-2.5 rounded-full hover:bg-foreground/5">Cancel</button>
+              <button
+                data-testid="forgot-submit-btn"
+                type="submit"
+                disabled={forgotBusy}
+                className="px-5 py-2.5 rounded-full bg-foreground text-background font-medium disabled:opacity-60"
+              >
+                {forgotBusy ? "Sending…" : "Send reset link"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

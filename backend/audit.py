@@ -26,6 +26,8 @@ EVENT_KINDS = {
     "2fa_disable": "Two-factor authentication disabled",
     "2fa_challenge_fail": "Failed 2FA code",
     "password_change": "Password changed",
+    "password_reset_requested": "Password reset link requested",
+    "password_reset_completed": "Password reset via email",
     "google_connect": "Google Calendar connected",
     "google_disconnect": "Google Calendar disconnected",
     "export_encrypted": "Encrypted backup downloaded",

@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import AppShell from "@/components/AppShell";
 import Landing from "@/pages/Landing";
 import Login from "@/pages/Login";
+import ResetPassword from "@/pages/ResetPassword";
 import Dashboard from "@/pages/Dashboard";
 import Money from "@/pages/Money";
 import Planning from "@/pages/Planning";
@@ -76,6 +77,7 @@ function AppRouter() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/dashboard" element={<Protected><AppShell><Dashboard /></AppShell></Protected>} />
       <Route path="/money" element={<Protected><AppShell><Money /></AppShell></Protected>} />
       <Route path="/planning" element={<Protected><AppShell><Planning /></AppShell></Protected>} />

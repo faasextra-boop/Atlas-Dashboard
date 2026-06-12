@@ -5,8 +5,9 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
 import os
-import uuid
+import asyncio
 import logging
+import uuid
 import secrets
 import httpx
 import bcrypt
@@ -23,6 +24,7 @@ from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
 from crypto_utils import encrypt_str, decrypt_str, encrypt_backup, decrypt_backup
 from audit import log_event
+from email_utils import send_password_reset, send_new_device_alert
 
 # ---------- Setup ----------
 MONGO_URL = os.environ["MONGO_URL"]
@@ -122,6 +124,15 @@ class TOTPDisableIn(BaseModel):
     code: str
 
 
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordIn(BaseModel):
+    token: str
+    new_password: str
+
+
 class PasswordChangeIn(BaseModel):
     current_password: str
     new_password: str
@@ -206,23 +217,55 @@ def _ua_label(user_agent: str) -> str:
 
 
 async def _create_device_session(user_id: str, request: Request) -> str:
-    """Create a new device-session row and return its sid (embedded in the JWT)."""
+    """Create a new device-session row and return its sid (embedded in the JWT).
+
+    Also fires a "new sign-in" email when the (user_id, UA-fingerprint) combo
+    has never been seen before. The first session for a brand-new user does NOT
+    trigger an alert (you're literally signing up right now).
+    """
     sid = f"sess_{uuid.uuid4().hex[:16]}"
     fwd = request.headers.get("x-forwarded-for")
     ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else None)
     ua = (request.headers.get("user-agent") or "")[:300]
+    device_label = _ua_label(ua)
     now = now_iso()
+
+    # "Have we ever issued a session for this user with this device label before?"
+    seen = await db.device_sessions.find_one(
+        {"user_id": user_id, "device_label": device_label}, {"_id": 0, "sid": 1}
+    )
+
     await db.device_sessions.insert_one({
         "sid": sid,
         "user_id": user_id,
         "ip": ip,
         "user_agent": ua,
-        "device_label": _ua_label(ua),
+        "device_label": device_label,
         "revoked": False,
         "created_at": now,
         "last_seen_at": now,
         "expires_at": (datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)).isoformat(),
     })
+
+    if seen is None:
+        # First-ever sign-in from this device label → send a heads-up.
+        try:
+            user = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "_session_count": 1})
+            if user and (user.get("email")):
+                # Skip the email for the very first session of a brand-new account.
+                total = await db.device_sessions.count_documents({"user_id": user_id})
+                if total > 1:
+                    frontend = (os.environ.get("FRONTEND_URL") or "").rstrip("/") or "https://atlas.local"
+                    asyncio.create_task(send_new_device_alert(
+                        user["email"],
+                        device_label=device_label,
+                        ip=ip,
+                        when_iso=now,
+                        sessions_url=f"{frontend}/settings",
+                    ))
+        except Exception:
+            log_event_logger = logging.getLogger(__name__)
+            log_event_logger.exception("new-device alert dispatch failed")
     return sid
 
 
@@ -566,6 +609,70 @@ async def totp_disable(data: TOTPDisableIn, request: Request, user: dict = Depen
 
 
 # ---------- Password change ----------
+
+# ---------- Forgot / reset password (email) ----------
+@api.post("/auth/forgot-password")
+async def forgot_password(data: ForgotPasswordIn, request: Request):
+    """
+    Always returns 200 — we deliberately do NOT reveal whether the email exists
+    (prevents email enumeration). Rate-limited by the IP auth limiter.
+    """
+    _check_auth_rate_limit(request)
+    email = data.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    if user:
+        token = secrets.token_urlsafe(40)
+        await db.password_reset_tokens.insert_one({
+            "token": token,
+            "user_id": user["user_id"],
+            "email": email,
+            "created_at": now_iso(),
+            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
+            "used": False,
+        })
+        frontend = (os.environ.get("FRONTEND_URL") or "").rstrip("/") or "http://localhost:3000"
+        reset_url = f"{frontend}/reset-password?token={token}"
+        # Fire-and-forget so the response stays fast even if SMTP/Resend is slow.
+        asyncio.create_task(send_password_reset(email, reset_url, expires_minutes=30))
+        await log_event(db, user["user_id"], "password_reset_requested", request=request)
+    # Same response shape regardless — never leak whether the email exists.
+    return {"ok": True, "message": "If that email is registered, a reset link is on its way."}
+
+
+@api.post("/auth/reset-password")
+async def reset_password(data: ResetPasswordIn, request: Request):
+    if len(data.new_password) < 8:
+        raise HTTPException(400, "New password must be at least 8 characters")
+    rec = await db.password_reset_tokens.find_one({"token": data.token, "used": False}, {"_id": 0})
+    if not rec:
+        raise HTTPException(400, "Invalid or already-used reset link")
+    try:
+        exp = datetime.fromisoformat(rec["expires_at"])
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp < datetime.now(timezone.utc):
+            raise HTTPException(400, "Reset link has expired — request a new one")
+    except (ValueError, KeyError):
+        raise HTTPException(400, "Malformed reset token")
+
+    user_id = rec["user_id"]
+    await db.users.update_one(
+        {"user_id": user_id},
+        {"$set": {"password_hash": hash_password(data.new_password), "password_changed_at": now_iso()}},
+    )
+    # Burn the token + revoke every existing device session for the user
+    await db.password_reset_tokens.update_one(
+        {"token": data.token}, {"$set": {"used": True, "used_at": now_iso()}}
+    )
+    await db.device_sessions.update_many(
+        {"user_id": user_id, "revoked": {"$ne": True}},
+        {"$set": {"revoked": True, "revoked_at": now_iso(), "revoked_reason": "password_reset"}},
+    )
+    await log_event(db, user_id, "password_reset_completed", request=request)
+    return {"ok": True}
+
+
+
 @api.post("/auth/password")
 async def change_password(data: PasswordChangeIn, request: Request, user: dict = Depends(get_current_user)):
     full = await db.users.find_one({"user_id": user["user_id"]})
