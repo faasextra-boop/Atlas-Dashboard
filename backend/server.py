@@ -20,6 +20,8 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
+from crypto_utils import encrypt_str, decrypt_str
+
 # ---------- Setup ----------
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
@@ -244,10 +246,46 @@ async def seed_user_defaults(user_id: str):
 
 
 # ---------- Auth Endpoints ----------
+# Simple in-memory rate limiter for auth endpoints — protects against brute-force.
+# Tracks {ip: [timestamp, ...]} keeping only timestamps within the window.
+_auth_attempts: dict[str, list[float]] = {}
+_AUTH_WINDOW_SEC = 15 * 60     # 15 minutes
+_AUTH_MAX_FAILS = 8            # 8 attempts per IP per window
+
+
+def _client_ip(request: Request) -> str:
+    # Trust the proxy headers that Render / Netlify / nginx set; fall back to peer.
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _check_auth_rate_limit(request: Request) -> None:
+    import time
+    ip = _client_ip(request)
+    now = time.time()
+    bucket = [t for t in _auth_attempts.get(ip, []) if now - t < _AUTH_WINDOW_SEC]
+    if len(bucket) >= _AUTH_MAX_FAILS:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Try again in 15 minutes.",
+        )
+    _auth_attempts[ip] = bucket
+
+
+def _record_auth_failure(request: Request) -> None:
+    import time
+    ip = _client_ip(request)
+    _auth_attempts.setdefault(ip, []).append(time.time())
+
+
 @api.post("/auth/register")
-async def register(data: RegisterIn, response: Response):
+async def register(data: RegisterIn, request: Request, response: Response):
+    _check_auth_rate_limit(request)
     email = data.email.lower().strip()
     if await db.users.find_one({"email": email}):
+        _record_auth_failure(request)
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = f"user_{uuid.uuid4().hex[:12]}"
     user_doc = {
@@ -267,10 +305,12 @@ async def register(data: RegisterIn, response: Response):
 
 
 @api.post("/auth/login")
-async def login(data: LoginIn, response: Response):
+async def login(data: LoginIn, request: Request, response: Response):
+    _check_auth_rate_limit(request)
     email = data.email.lower().strip()
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password_hash") or not verify_password(data.password, user["password_hash"]):
+        _record_auth_failure(request)
         raise HTTPException(status_code=401, detail="Invalid email or password")
     await seed_user_defaults(user["user_id"])
     token = create_access_token(user["user_id"], email)
@@ -1718,8 +1758,8 @@ async def _get_google_creds(user_id: str):
     if not tokens:
         return None
     creds = Credentials(
-        token=tokens.get("access_token"),
-        refresh_token=tokens.get("refresh_token"),
+        token=decrypt_str(tokens.get("access_token")),
+        refresh_token=decrypt_str(tokens.get("refresh_token")),
         token_uri="https://oauth2.googleapis.com/token",
         client_id=GOOGLE_CLIENT_ID,
         client_secret=GOOGLE_CLIENT_SECRET,
@@ -1730,7 +1770,7 @@ async def _get_google_creds(user_id: str):
             creds.refresh(GoogleRequest())
             await db.google_tokens.update_one(
                 {"user_id": user_id},
-                {"$set": {"access_token": creds.token, "updated_at": now_iso()}},
+                {"$set": {"access_token": encrypt_str(creds.token), "updated_at": now_iso()}},
             )
         except Exception as e:
             log.warning(f"Google token refresh failed: {e}")
@@ -1801,8 +1841,8 @@ async def calendar_callback(code: Optional[str] = None, state: Optional[str] = N
         {"user_id": user_id},
         {"$set": {
             "user_id": user_id,
-            "access_token": tokens.get("access_token"),
-            "refresh_token": tokens.get("refresh_token"),
+            "access_token": encrypt_str(tokens.get("access_token")),
+            "refresh_token": encrypt_str(tokens.get("refresh_token")),
             "expiry": tokens.get("expires_in"),
             "email": email,
             "updated_at": now_iso(),

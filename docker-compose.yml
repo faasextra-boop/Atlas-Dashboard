@@ -1,0 +1,65 @@
+version: "3.9"
+
+# Run the whole Atlas Finance stack locally on your machine.
+# Your financial data NEVER leaves localhost.
+#
+#   1. Copy .env.docker.example → .env.docker and fill in the secrets
+#   2. docker compose up -d
+#   3. Open http://localhost:3000
+
+services:
+  mongo:
+    image: mongo:7
+    container_name: atlas-mongo
+    restart: unless-stopped
+    volumes:
+      - atlas-mongo-data:/data/db
+    # Bind to loopback only — Mongo is NEVER exposed to your LAN/internet
+    ports:
+      - "127.0.0.1:27017:27017"
+    command: ["--bind_ip", "0.0.0.0", "--quiet"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.runCommand({ ping: 1 })"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: atlas-backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    env_file:
+      - .env.docker
+    environment:
+      MONGO_URL: "mongodb://mongo:27017"
+      DB_NAME: "atlas_finance"
+      CORS_ORIGINS: "http://localhost:3000"
+      FRONTEND_URL: "http://localhost:3000"
+      PORT: "8001"
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  frontend:
+    image: node:20-alpine
+    container_name: atlas-frontend
+    restart: unless-stopped
+    working_dir: /app
+    depends_on:
+      - backend
+    environment:
+      REACT_APP_BACKEND_URL: "http://localhost:8001"
+      CI: "true"
+    volumes:
+      - ./frontend:/app
+    command: sh -c "corepack enable && yarn install --frozen-lockfile && yarn start"
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  atlas-mongo-data:
+    driver: local

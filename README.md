@@ -138,16 +138,30 @@ Open http://localhost:3000.
 
 ---
 
-## 9. Security notes
+## 9. Security model — designed for a privacy-conscious individual
 
-- Passwords hashed with **bcrypt** (cost 12)
-- JWT in **`sessionStorage` only** — automatically cleared when browser/tab closes (strict re-login)
-- 20-minute **idle auto-logout**
-- All `/api` routes require `Authorization: Bearer <token>`
-- CORS strictly limited to `FRONTEND_URL`
-- Receipts uploaded to Emergent's signed object storage, served only to the owner
-- Google Client **Secret** stays server-side (only Client ID is exposed, which is per the OAuth spec)
-- No secrets are ever bundled into the React build
+Atlas Finance is built to hold real, sensitive personal finance data. The default posture is:
+
+- **Strict re-login.** JWT tokens live only in **`sessionStorage`** and are wiped when the browser/tab closes. No "remember me" cookies. No persistent auth.
+- **20-minute idle auto-logout.** Mouse / keyboard / scroll inactivity for 20 min → you're signed out.
+- **Bcrypt for passwords** (cost factor 12). Passwords are never stored in plaintext, never logged.
+- **In-memory brute-force protection.** Max 8 failed login or registration attempts per IP per 15-minute window, then the IP is locked out with HTTP 429.
+- **At-rest encryption** for Google OAuth tokens via **Fernet (AES-128-CBC + HMAC-SHA256)** when `FIELD_ENCRYPTION_KEY` is set. Set it in Render (or your Docker env) so a database leak alone cannot expose your Google Calendar access.
+- **Per-user data isolation.** Every record (account, transaction, holding, …) carries a `user_id`. Every API endpoint enforces that the caller's `user_id` matches the row's. Cross-user reads are impossible.
+- **Receipt photos** are uploaded to Emergent's signed object storage; the backend re-checks ownership before serving each file.
+- **CORS strictly locked** to `FRONTEND_URL`. No wildcard origins in production.
+- **HTTPS everywhere** via Render + Netlify. No mixed-content fallbacks.
+- **No secrets in the frontend bundle.** Only `REACT_APP_BACKEND_URL` is public — the Google **Client Secret**, `JWT_SECRET`, `FIELD_ENCRYPTION_KEY` and `EMERGENT_LLM_KEY` stay server-side.
+- **Tabular dependency surface.** No long-tail npm packages, no analytics SDKs, no third-party trackers, no Sentry phoning home.
+
+### Want even more paranoia? Run it 100% on your own laptop.
+
+See [Section 12 — Self-host on your own computer](#12-self-host-100-locally-zero-cloud). When you run it that way:
+
+- MongoDB binds **only to `127.0.0.1`** — nothing on your LAN can reach it.
+- The frontend and backend run on `localhost` too, served via Docker.
+- No data ever leaves your machine (except Yahoo Finance ticker lookups and, if you turn it on, Google Calendar / AI assistant — both **opt-in**).
+- If you turn off the AI assistant and Google Calendar, the app is fully air-gapped.
 
 ---
 
@@ -167,3 +181,76 @@ Open http://localhost:3000.
 ## 11. License
 
 MIT. Use it, modify it, host it yourself.
+
+---
+
+## 12. Self-host 100% locally (zero cloud)
+
+The whole stack is packaged as a single `docker-compose.yml`. Your data lives on your laptop. Nothing ever talks to a cloud database.
+
+**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac / Windows / Linux). That's it.
+
+### Steps
+
+```bash
+# 1. Clone or unzip the project somewhere on your disk
+cd atlas-finance
+
+# 2. Create your secrets file (gitignored — never leaves your machine)
+cp .env.docker.example .env.docker
+
+# 3. Generate two real secrets and paste them into .env.docker
+python -c "import secrets; print('JWT_SECRET=' + secrets.token_hex(32))"
+python -c "from cryptography.fernet import Fernet; print('FIELD_ENCRYPTION_KEY=' + Fernet.generate_key().decode())"
+# (If you don't have Python, use any 64-char random hex for JWT_SECRET
+#  and any 44-char Fernet key generated online from a tool you trust.)
+
+# 4. Bring everything up
+docker compose up -d
+
+# 5. Open http://localhost:3000 — sign up — done.
+```
+
+That's it. To stop everything: `docker compose down`. To wipe your data and start over: `docker compose down -v` (the `-v` deletes the Mongo volume).
+
+### What you get out of the box
+
+- **MongoDB** on `127.0.0.1:27017` — only your machine can reach it
+- **Backend FastAPI** on `127.0.0.1:8001` — same
+- **Frontend React** on `127.0.0.1:3000` — same
+- **Mongo data volume** named `atlas-mongo-data` persisted between restarts
+
+### Optional features that touch the internet
+
+These are all **off by default** in a local install. Turn them on by setting the env var in `.env.docker`:
+
+| Feature | Env var | Endpoint hit |
+|---|---|---|
+| AI assistant (Claude) | `EMERGENT_LLM_KEY` | api.anthropic.com (via Emergent proxy) |
+| Google Calendar sync | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` | accounts.google.com, googleapis.com |
+| Yahoo Finance prices | always on | query1.finance.yahoo.com |
+
+If you leave all three off, the only external call the app makes is Yahoo Finance for stock prices (and only when you click "Refresh prices"). Disable that by simply not using the Investments page.
+
+### Daily backups
+
+Run this once with cron / Task Scheduler to copy a dump to your iCloud / Dropbox / external SSD:
+
+```bash
+docker exec atlas-mongo sh -c 'mongodump --archive --gzip' > "atlas-$(date +%F).gz"
+```
+
+Restore with:
+
+```bash
+gunzip -c atlas-2026-02-15.gz | docker exec -i atlas-mongo mongorestore --archive --gzip --drop
+```
+
+### Optional: keep the Render free-tier backend warm (cloud setup only)
+
+Render's free plan sleeps your backend after 15 minutes of inactivity, causing a ~30 s cold start. Free fix:
+
+1. Sign up at [UptimeRobot](https://uptimerobot.com/) (free, 50 monitors).
+2. Add a **HTTP(s) monitor** for `https://<your-api>.onrender.com/api/` every **5 minutes**.
+3. Save. Done — your backend will never sleep.
+

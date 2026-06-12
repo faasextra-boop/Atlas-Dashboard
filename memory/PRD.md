@@ -10,6 +10,16 @@ Build "Atlas Finance" — a modern, secure personal finance dashboard for a Dutc
 - **Auth**: JWT (email/password, bcrypt) + Emergent Google Auth. **Strict re-login**: JWT stored in `sessionStorage` + `Authorization: Bearer` header, no auth cookies. Re-auth required every browser session.
 - **AI**: Claude Sonnet 4.5 (`claude-sonnet-4-5-20250929`) via Emergent Universal LLM Key
 
+## What's been implemented (v1.8 — 2026-02-12)
+
+### v1.8 (holdings UX, encryption, rate-limit, local self-host — 2026-02-12)
+- **Fix**: new users can now add holdings — the "Add holding" button used to be disabled when the user had no investment account. Fix: button always enabled; if no investment account exists, frontend (`Investments.jsx`) auto-creates a default `Brokerage` account before saving. Modal shows a friendly inline notice instead of a required dropdown.
+- **At-rest encryption** for Google OAuth tokens via Fernet (AES-128-CBC + HMAC). New `backend/crypto_utils.py` (`encrypt_str` / `decrypt_str` with `fenc:` marker); wired into `_get_google_creds()` and the OAuth callback. Activates when `FIELD_ENCRYPTION_KEY` env var is set (auto in `.env`, marked `sync: false` in `render.yaml`, documented in README).
+- **Brute-force protection** on `/auth/register` and `/auth/login`: in-memory IP rate limit, 8 failed attempts per 15-min window → HTTP 429. Falls back to peer IP if no `x-forwarded-for`.
+- **Local self-host via Docker Compose** — new `docker-compose.yml` runs Mongo + backend + frontend bound to `127.0.0.1` only (zero LAN/internet exposure of the DB). New `.env.docker.example` with key-generation instructions. New README Section 12 with step-by-step walkthrough + daily backup commands.
+- **README overhauled**: new Section 9 (security model), Section 10 (troubleshooting), Section 12 (local self-host). UptimeRobot cold-start mitigation documented.
+- Trips endpoint optimized (N+1 collapsed to a single `$in` aggregation).
+
 ## What's been implemented (v1.7 — 2026-02-11)
 
 ### v1.7 (notifications, reports, recurring calendar, idle logout — 2026-02-11)

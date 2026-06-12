@@ -96,8 +96,21 @@ export default function Investments() {
     if (!form.quantity || parseFloat(form.quantity) <= 0) {
       toast.warning("Enter a valid quantity"); return;
     }
+    // Auto-create a default Brokerage account on first holding if user has none yet
+    let accountId = form.account_id;
+    if (!accountId) {
+      try {
+        const { data: acc } = await api.post("/accounts", {
+          name: "Brokerage", type: "investment", currency: "EUR", balance: 0,
+        });
+        accountId = acc.id;
+      } catch (err) {
+        toast.error("Could not create investment account: " + apiErr(err));
+        return;
+      }
+    }
     const body = {
-      account_id: form.account_id,
+      account_id: accountId,
       symbol: form.symbol,
       name: form.name,
       quantity: parseFloat(form.quantity) || 0,
@@ -110,7 +123,7 @@ export default function Investments() {
       else await api.post("/holdings", body);
       toast.success(edit ? "Updated" : "Holding added");
       setOpen(false); setEdit(null);
-      setForm({ account_id: form.account_id, symbol: "", name: "", quantity: "", avg_cost: "", current_price: "", purchase_date: "" });
+      setForm({ account_id: accountId, symbol: "", name: "", quantity: "", avg_cost: "", current_price: "", purchase_date: "" });
       load();
     } catch (err) { toast.error(apiErr(err)); }
   };
@@ -168,8 +181,7 @@ export default function Investments() {
           <button
             data-testid="add-holding-btn"
             onClick={() => { setEdit(null); setOpen(true); }}
-            disabled={accounts.length === 0}
-            className="px-4 py-2.5 rounded-full bg-foreground text-background text-sm font-medium flex items-center gap-2 disabled:opacity-50"
+            className="px-4 py-2.5 rounded-full bg-foreground text-background text-sm font-medium flex items-center gap-2"
           >
             <Plus size={14} /> Add holding
           </button>
@@ -327,11 +339,20 @@ export default function Investments() {
 
             <div>
               <Label>Broker account</Label>
-              <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}
-                className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required>
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <Help>Which broker is this in? (You can rename "DEGIRO Portfolio" by deleting it on the Money page and adding your own.)</Help>
+              {accounts.length === 0 ? (
+                <div className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border text-sm text-muted-foreground">
+                  We&apos;ll create a <strong className="text-foreground">Brokerage</strong> account for you automatically.
+                  <div className="text-xs mt-1 opacity-80">You can rename it later from Money → Accounts.</div>
+                </div>
+              ) : (
+                <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border" required>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              )}
+              {accounts.length > 0 && (
+                <Help>Which broker is this in? Rename or add accounts from the Money page.</Help>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2">
