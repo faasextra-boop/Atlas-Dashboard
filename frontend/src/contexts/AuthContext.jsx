@@ -34,8 +34,8 @@ export const AuthProvider = ({ children }) => {
     checkAuth();
   }, [checkAuth]);
 
-  const login = async (email, password) => {
-    const { data } = await api.post("/auth/login", { email, password });
+  const login = async (email, password, totp) => {
+    const { data } = await api.post("/auth/login", { email, password, ...(totp ? { totp } : {}) });
     if (data?.access_token) setAuthToken(data.access_token);
     setUser(data);
     return data;

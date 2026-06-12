@@ -20,7 +20,8 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-from crypto_utils import encrypt_str, decrypt_str
+from crypto_utils import encrypt_str, decrypt_str, encrypt_backup, decrypt_backup
+from audit import log_event
 
 # ---------- Setup ----------
 MONGO_URL = os.environ["MONGO_URL"]
@@ -49,11 +50,6 @@ class RegisterIn(BaseModel):
     email: EmailStr
     password: str
     name: Optional[str] = None
-
-
-class LoginIn(BaseModel):
-    email: EmailStr
-    password: str
 
 
 class UserOut(BaseModel):
@@ -104,6 +100,39 @@ class RecurringIn(BaseModel):
     due_day: int = 1
     account_id: Optional[str] = None
     active: bool = True
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+    totp: Optional[str] = None  # 2FA challenge code (TOTP or backup code)
+
+
+class TOTPEnrollIn(BaseModel):
+    password: str  # re-confirm password before showing the secret
+
+
+class TOTPVerifyIn(BaseModel):
+    code: str
+
+
+class TOTPDisableIn(BaseModel):
+    password: str
+    code: str
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class AccountDeleteIn(BaseModel):
+    password: str
+    confirm: str  # must be the literal string "DELETE"
+
+
+class BackupExportIn(BaseModel):
+    password: str  # used to encrypt the export (NOT necessarily the account password)
 
 
 class GoalIn(BaseModel):
@@ -280,6 +309,43 @@ def _record_auth_failure(request: Request) -> None:
     _auth_attempts.setdefault(ip, []).append(time.time())
 
 
+# -------- 2FA (TOTP) helpers --------
+def _hash_backup_code(code: str) -> str:
+    """Hash a backup code with bcrypt so we never store it in plaintext."""
+    return bcrypt.hashpw(code.upper().encode(), bcrypt.gensalt(rounds=10)).decode()
+
+
+async def _verify_totp_or_backup(user: dict, supplied: str) -> bool:
+    """Verify the 6-digit TOTP code OR consume a one-time backup code."""
+    import pyotp
+    code = (supplied or "").replace(" ", "").replace("-", "").strip()
+    if not code:
+        return False
+    secret_enc = user.get("totp_secret")
+    secret = decrypt_str(secret_enc) if secret_enc else None
+    # TOTP path
+    if code.isdigit() and len(code) == 6 and secret:
+        if pyotp.TOTP(secret).verify(code, valid_window=1):
+            return True
+    # Backup code path (case-insensitive, hyphenated or not)
+    backups = user.get("totp_backup_hashes", []) or []
+    for i, bh in enumerate(backups):
+        try:
+            ok = bcrypt.checkpw(code.upper().encode(), bh.encode())
+        except Exception as e:
+            log.warning("backup checkpw error idx=%s: %s", i, e)
+            continue
+        if ok:
+            # consume the backup code so it can't be reused
+            new_list = backups[:i] + backups[i+1:]
+            await db.users.update_one(
+                {"user_id": user["user_id"]},
+                {"$set": {"totp_backup_hashes": new_list}},
+            )
+            return True
+    return False
+
+
 @api.post("/auth/register")
 async def register(data: RegisterIn, request: Request, response: Response):
     _check_auth_rate_limit(request)
@@ -301,6 +367,7 @@ async def register(data: RegisterIn, request: Request, response: Response):
     await seed_user_defaults(user_id)
     token = create_access_token(user_id, email)
     set_auth_cookie(response, token)
+    await log_event(db, user_id, "register", request=request)
     return {"user_id": user_id, "email": email, "name": user_doc["name"], "provider": "email", "access_token": token}
 
 
@@ -311,18 +378,251 @@ async def login(data: LoginIn, request: Request, response: Response):
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password_hash") or not verify_password(data.password, user["password_hash"]):
         _record_auth_failure(request)
+        if user:
+            await log_event(db, user["user_id"], "login_fail", request=request)
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    # 2FA challenge if enrolled
+    if user.get("totp_enabled"):
+        if not data.totp:
+            # Tell the frontend a 2FA code is required (still 401 — token NOT issued)
+            raise HTTPException(status_code=401, detail="2FA code required", headers={"X-2FA": "required"})
+        if not await _verify_totp_or_backup(user, data.totp):
+            _record_auth_failure(request)
+            await log_event(db, user["user_id"], "2fa_challenge_fail", request=request)
+            raise HTTPException(status_code=401, detail="Invalid 2FA code")
+
     await seed_user_defaults(user["user_id"])
     token = create_access_token(user["user_id"], email)
     set_auth_cookie(response, token)
+    await log_event(db, user["user_id"], "login_ok", request=request)
     return {
         "user_id": user["user_id"],
         "email": email,
         "name": user.get("name"),
         "picture": user.get("picture"),
         "provider": user.get("provider", "email"),
+        "totp_enabled": bool(user.get("totp_enabled")),
         "access_token": token,
     }
+
+
+# ---------- 2FA (TOTP) ----------
+@api.get("/auth/2fa/status")
+async def totp_status(user: dict = Depends(get_current_user)):
+    full = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {
+        "enabled": bool(full and full.get("totp_enabled")),
+        "pending": bool(full and full.get("totp_pending_secret")),
+        "backup_codes_remaining": len(full.get("totp_backup_hashes", []) or []) if full and full.get("totp_enabled") else 0,
+    }
+
+
+@api.post("/auth/2fa/enroll")
+async def totp_enroll(data: TOTPEnrollIn, request: Request, user: dict = Depends(get_current_user)):
+    """Step 1 of enrollment: re-confirm password and receive a provisioning URI + QR PNG (base64)."""
+    import pyotp, qrcode, io, base64
+    full = await db.users.find_one({"user_id": user["user_id"]})
+    if not full or not full.get("password_hash") or not verify_password(data.password, full["password_hash"]):
+        raise HTTPException(401, "Wrong password")
+    if full.get("totp_enabled"):
+        raise HTTPException(400, "2FA already enabled — disable it first")
+    secret = pyotp.random_base32()
+    uri = pyotp.TOTP(secret).provisioning_uri(name=user["email"], issuer_name="Atlas Finance")
+    # Encrypted pending secret (cleared on verify or disable)
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"totp_pending_secret": encrypt_str(secret)}},
+    )
+    # Render QR as PNG → base64 data-URL so the frontend can <img src=…>
+    img = qrcode.make(uri)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    qr_b64 = base64.b64encode(buf.getvalue()).decode()
+    return {
+        "provisioning_uri": uri,
+        "secret": secret,  # show so the user can save it manually if they prefer
+        "qr_png_base64": f"data:image/png;base64,{qr_b64}",
+    }
+
+
+@api.post("/auth/2fa/verify")
+async def totp_verify(data: TOTPVerifyIn, request: Request, user: dict = Depends(get_current_user)):
+    """Step 2 of enrollment: verify the first code, activate, and return one-time backup codes (shown ONCE)."""
+    import pyotp
+    full = await db.users.find_one({"user_id": user["user_id"]})
+    pending = decrypt_str(full.get("totp_pending_secret")) if full else None
+    if not pending:
+        raise HTTPException(400, "No pending 2FA enrollment — call /auth/2fa/enroll first")
+    code = (data.code or "").replace(" ", "").strip()
+    if not pyotp.TOTP(pending).verify(code, valid_window=1):
+        raise HTTPException(401, "Invalid code — try again with the latest 6-digit code")
+    # Generate 10 single-use backup codes, hash them, store hashes only.
+    backup_codes = [secrets.token_hex(4).upper() for _ in range(10)]
+    backup_hashes = [_hash_backup_code(c) for c in backup_codes]
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {
+            "$set": {
+                "totp_enabled": True,
+                "totp_secret": encrypt_str(pending),
+                "totp_backup_hashes": backup_hashes,
+                "totp_enabled_at": now_iso(),
+            },
+            "$unset": {"totp_pending_secret": ""},
+        },
+    )
+    await log_event(db, user["user_id"], "2fa_enroll", request=request)
+    return {"ok": True, "backup_codes": [f"{c[:4]}-{c[4:]}" for c in backup_codes]}
+
+
+@api.post("/auth/2fa/disable")
+async def totp_disable(data: TOTPDisableIn, request: Request, user: dict = Depends(get_current_user)):
+    full = await db.users.find_one({"user_id": user["user_id"]})
+    if not full or not full.get("password_hash") or not verify_password(data.password, full["password_hash"]):
+        raise HTTPException(401, "Wrong password")
+    if not full.get("totp_enabled"):
+        return {"ok": True, "already_disabled": True}
+    if not await _verify_totp_or_backup(full, data.code):
+        raise HTTPException(401, "Invalid 2FA code")
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$unset": {"totp_enabled": "", "totp_secret": "", "totp_backup_hashes": "", "totp_pending_secret": ""}},
+    )
+    await log_event(db, user["user_id"], "2fa_disable", request=request)
+    return {"ok": True}
+
+
+# ---------- Password change ----------
+@api.post("/auth/password")
+async def change_password(data: PasswordChangeIn, request: Request, user: dict = Depends(get_current_user)):
+    full = await db.users.find_one({"user_id": user["user_id"]})
+    if not full or not full.get("password_hash") or not verify_password(data.current_password, full["password_hash"]):
+        raise HTTPException(401, "Current password is wrong")
+    if len(data.new_password) < 8:
+        raise HTTPException(400, "New password must be at least 8 characters")
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"password_hash": hash_password(data.new_password), "password_changed_at": now_iso()}},
+    )
+    await log_event(db, user["user_id"], "password_change", request=request)
+    return {"ok": True}
+
+
+# ---------- Audit log ----------
+@api.get("/audit")
+async def audit_log_get(user: dict = Depends(get_current_user), limit: int = 100):
+    limit = max(1, min(500, int(limit)))
+    items = await db.audit_log.find(
+        {"user_id": user["user_id"]}, {"_id": 0}
+    ).sort("created_at", -1).to_list(limit)
+    return items
+
+
+# ---------- Encrypted export / restore ----------
+_USER_COLLECTIONS = [
+    "accounts", "transactions", "budgets", "recurring", "goals", "trips",
+    "holdings", "categories", "todos", "calendars", "preferences",
+    "events_local",  # if used
+]
+
+
+@api.post("/export/encrypted")
+async def export_encrypted(data: BackupExportIn, request: Request, user: dict = Depends(get_current_user)):
+    """Return a password-encrypted JSON backup of all the user's data."""
+    if len(data.password) < 8:
+        raise HTTPException(400, "Backup password must be at least 8 characters")
+    import json as _json
+    payload: dict = {"schema_version": 1, "exported_at": now_iso(), "user": {}}
+    full = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0, "totp_secret": 0, "totp_pending_secret": 0, "totp_backup_hashes": 0})
+    payload["user"] = full or {}
+    for coll in _USER_COLLECTIONS:
+        try:
+            rows = await db[coll].find({"user_id": user["user_id"]}, {"_id": 0}).to_list(50000)
+            payload[coll] = rows
+        except Exception:
+            payload[coll] = []
+    plaintext = _json.dumps(payload, default=str).encode("utf-8")
+    blob = encrypt_backup(plaintext, data.password)
+    await log_event(db, user["user_id"], "export_encrypted", request=request, detail=f"{sum(len(v) if isinstance(v, list) else 1 for v in payload.values())} rows")
+    from fastapi.responses import Response as FastResponse
+    fname = f"atlas-backup-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.atlas"
+    return FastResponse(
+        content=blob,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@api.post("/export/restore")
+async def restore_encrypted(
+    request: Request,
+    file: UploadFile = File(...),
+    password: str = Query(...),
+    mode: str = Query("merge", regex="^(merge|replace)$"),
+    user: dict = Depends(get_current_user),
+):
+    """Restore from an Atlas .atlas backup file.
+
+    - mode=merge   → upsert; existing docs with the same id are overwritten by the backup.
+    - mode=replace → DELETE all existing user rows first, then insert from backup.
+    """
+    import json as _json
+    blob = await file.read()
+    try:
+        plaintext = decrypt_backup(blob, password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        payload = _json.loads(plaintext.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Backup file is corrupted (invalid JSON)")
+    if not isinstance(payload, dict) or "schema_version" not in payload:
+        raise HTTPException(400, "Not an Atlas backup")
+
+    uid = user["user_id"]
+    inserted = {}
+    if mode == "replace":
+        for coll in _USER_COLLECTIONS:
+            await db[coll].delete_many({"user_id": uid})
+    for coll in _USER_COLLECTIONS:
+        rows = payload.get(coll) or []
+        if not isinstance(rows, list) or not rows:
+            continue
+        # Re-stamp user_id to current user (in case the backup came from another user/account)
+        for r in rows:
+            r["user_id"] = uid
+        if mode == "merge":
+            for r in rows:
+                key = {"user_id": uid, "id": r.get("id")} if r.get("id") else {"user_id": uid}
+                await db[coll].update_one(key, {"$set": r}, upsert=True)
+        else:
+            await db[coll].insert_many(rows)
+        inserted[coll] = len(rows)
+    await log_event(db, uid, "restore_encrypted", request=request, detail=f"mode={mode} {sum(inserted.values())} rows")
+    return {"ok": True, "mode": mode, "inserted": inserted}
+
+
+# ---------- Account deletion ----------
+@api.delete("/auth/account")
+async def delete_account(data: AccountDeleteIn, request: Request, user: dict = Depends(get_current_user)):
+    if data.confirm != "DELETE":
+        raise HTTPException(400, "Type DELETE to confirm")
+    full = await db.users.find_one({"user_id": user["user_id"]})
+    if not full or not full.get("password_hash") or not verify_password(data.password, full["password_hash"]):
+        raise HTTPException(401, "Wrong password")
+    uid = user["user_id"]
+    # Wipe every user-owned collection
+    for coll in _USER_COLLECTIONS + ["google_tokens", "user_sessions", "oauth_states", "audit_log"]:
+        try:
+            await db[coll].delete_many({"user_id": uid})
+        except Exception:
+            pass
+    # finally remove the user record itself
+    await db.users.delete_one({"user_id": uid})
+    return {"ok": True}
+
+
 
 
 @api.post("/auth/session")

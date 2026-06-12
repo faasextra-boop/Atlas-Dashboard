@@ -76,3 +76,49 @@ def decrypt_str(value: Optional[str]) -> Optional[str]:
 def generate_key() -> str:
     """Helper for ops: python -c 'from crypto_utils import generate_key; print(generate_key())'"""
     return Fernet.generate_key().decode()
+
+
+# -------------------- Password-derived encryption (for user-initiated backups) --------------------
+# Format on disk:  b"ATLASv1" + 16-byte salt + Fernet token (which itself contains AES-128-CBC + HMAC-SHA256)
+# Key derivation:  PBKDF2-HMAC-SHA256, 480_000 iterations (OWASP 2023 baseline), 32-byte key.
+
+from base64 import urlsafe_b64encode
+import os as _os
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+_BACKUP_MAGIC = b"ATLASv1"
+_BACKUP_SALT_LEN = 16
+_BACKUP_ITERS = 480_000
+
+
+def _derive_key(password: str, salt: bytes) -> bytes:
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=_BACKUP_ITERS,
+    )
+    return urlsafe_b64encode(kdf.derive(password.encode("utf-8")))
+
+
+def encrypt_backup(plaintext: bytes, password: str) -> bytes:
+    """Password-encrypt a backup blob. Returns the on-disk format."""
+    if not password or len(password) < 8:
+        raise ValueError("Backup password must be at least 8 characters")
+    salt = _os.urandom(_BACKUP_SALT_LEN)
+    key = _derive_key(password, salt)
+    token = Fernet(key).encrypt(plaintext)
+    return _BACKUP_MAGIC + salt + token
+
+
+def decrypt_backup(blob: bytes, password: str) -> bytes:
+    if not blob.startswith(_BACKUP_MAGIC):
+        raise ValueError("Not an Atlas Finance encrypted backup file")
+    body = blob[len(_BACKUP_MAGIC):]
+    salt, token = body[:_BACKUP_SALT_LEN], body[_BACKUP_SALT_LEN:]
+    key = _derive_key(password, salt)
+    try:
+        return Fernet(key).decrypt(token)
+    except InvalidToken as e:
+        raise ValueError("Wrong password or corrupted backup file") from e

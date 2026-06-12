@@ -17,6 +17,8 @@ export default function Login() {
   const [name, setName] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [needs2fa, setNeeds2fa] = useState(false);
+  const [totp, setTotp] = useState("");
 
   const onGoogle = () => {
     // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
@@ -30,7 +32,7 @@ export default function Login() {
     setBusy(true);
     try {
       if (mode === "signin") {
-        await login(email, password);
+        await login(email, password, totp || undefined);
         toast.success("Welcome back!");
       } else {
         await register(email, password, name);
@@ -38,7 +40,17 @@ export default function Login() {
       }
       navigate("/dashboard");
     } catch (err) {
-      toast.error(apiErr(err));
+      const detail = err?.response?.data?.detail || "";
+      if (detail.toLowerCase().includes("2fa")) {
+        if (!needs2fa) {
+          setNeeds2fa(true);
+          toast.info("Enter your 6-digit code from your authenticator app");
+        } else {
+          toast.error("Invalid 2FA code");
+        }
+      } else {
+        toast.error(apiErr(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -146,6 +158,24 @@ export default function Login() {
                 {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
+            {needs2fa && (
+              <div>
+                <input
+                  data-testid="totp-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="6-digit code or backup code"
+                  value={totp}
+                  onChange={(e) => setTotp(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl bg-secondary/40 border border-border focus:outline-none focus:ring-2 focus:ring-ring tabular text-center tracking-widest"
+                  autoFocus
+                />
+                <div className="text-xs text-muted-foreground mt-1.5">
+                  Two-factor authentication is on for this account.
+                </div>
+              </div>
+            )}
             <button
               data-testid="submit-auth-btn"
               type="submit"

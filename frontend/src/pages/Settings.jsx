@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Sparkles } from "lucide-react";
 import CategoryManager from "@/components/atlas/CategoryManager";
+import SecurityPanel from "@/components/atlas/SecurityPanel";
 import { SUPPORTED_CURRENCIES } from "@/lib/format";
 
 export default function Settings() {
@@ -110,6 +111,10 @@ export default function Settings() {
         <button data-testid="settings-logout-btn" onClick={logout} className="mt-3 px-4 py-2.5 rounded-full border border-border hover:bg-foreground/5 text-sm">
           Sign out
         </button>
+      </div>
+
+      <div className="border-t border-border/40 pt-6">
+        <SecurityPanel />
       </div>
     </div>
   );
